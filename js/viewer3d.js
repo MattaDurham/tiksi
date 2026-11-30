@@ -2,7 +2,7 @@ import { openingProblems } from './opening-validation.js';
 import { openingDimensions } from './opening-dimensions.js';
 import { openingProfileValue, openingGridFields } from './opening-profile-edit.js';
 import { modelAnnotations } from './model-annotations.js';
-import { faceTotals } from './room-faces.js';
+import { faceTotals, wallSideTotals } from './room-faces.js';
 import { currentScopeTarget } from './model-focus.js';
 import { fixtureLabel } from './fixtures.js';
 import { measureRoom, measureFace, measureOpening, measureFixture, measureObjects, combineMeasured } from './scope-takeoff.js';
@@ -6486,16 +6486,22 @@ function renderInspectorBody() {
     const lvl = levelOfWall(prop, w);
     const h = wallHeightOf(prop, w);
     const nOpen = prop.openings.filter(o => o.wallId === w.id).length;
+    const faces = allFaces(), names = wallFaceLabels(w, roomsOn(prop,lvl.id));
+    const takeoff = [1,-1].map(side => {
+      const { length, net } = wallSideTotals(faces,w.id,side);
+      const name = side > 0 ? names.pos : names.neg;
+      return `<div class="stat-line" data-wall-side-takeoff="${side}" title="Exposed length and net area after openings"><span>${escapeHtml(name)}</span><b>${fmtLen(length)} &middot; ${fmtArea(net)}</b></div>`;
+    }).join('');
     inspEl.innerHTML = `<h3>WALL</h3>
       <div class="stat-line"><span>Level</span><b>${escapeHtml(lvl.name)}</b></div>
-      <div class="stat-line"><span>Length</span><b>${fmtLen(L)}</b></div>
-      <div class="stat-line"><span>Face area</span><b>${fmtArea(L * h)}</b></div>
+      ${takeoff}
+      <div class="stat-line"><span>Layout axis length</span><b>${fmtLen(L)}</b></div>
       <div class="stat-line"><span>Openings</span><b>${nOpen}</b></div>
       <div class="stat-line"><span>Thickness</span><b>${escapeHtml(fmtLen(w.thickness || 0.114))}</b></div>
       <div class="stat-line"><span>Height</span><b>${escapeHtml(fmtLen(h))}</b></div>
       <div class="field"><label>Material</label>${materialSelectHtml('wall', w.material, 'data-mat')}</div>
       <div class="field"><label>Interior face material</label>${materialSelectHtml('wall', w.materialIn, 'data-matin').replace('(none)', 'Automatic')}</div>
-      ${(() => { const names = wallFaceLabels(w, roomsOn(prop, lvl.id)); return ['pos', 'neg'].map(f => `<div class="field"><label>${escapeHtml(names[f])}</label>${materialSelectHtml('wall', f === 'pos' ? w.materialPos : w.materialNeg, 'data-matface="' + f + '"').replace('(none)', 'Automatic')}</div>`).join(''); })()}
+      ${['pos', 'neg'].map(f => `<div class="field"><label>${escapeHtml(names[f])}</label>${materialSelectHtml('wall', f === 'pos' ? w.materialPos : w.materialNeg, 'data-matface="' + f + '"').replace('(none)', 'Automatic')}</div>`).join('')}
       ${researchButtonHtml(w.id, 'material', 'RESEARCH WALL MATERIAL')}
       ${researchButtonHtml(w.id, 'interior', 'RESEARCH INTERIOR FINISH')}
       ${linkedProductsHtml(w.id)}

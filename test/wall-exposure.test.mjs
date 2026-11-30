@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { wallVolumeInputs, wallCores, wallCoreCaps } from '../js/wall-core.js';
 import { wallReveals, wallSurfaces } from '../js/wall-surfaces.js';
-import { roomFaces } from '../js/room-faces.js';
+import { roomFaces, wallSideTotals } from '../js/room-faces.js';
 import { trimFaceContext } from '../js/trim-face.js';
 import { trimLayout, trimTemplate, trimProduct, placeBoard } from '../js/trims.js';
 import { mirrorSpec, wallSig } from '../js/sketchup-mirror.js';
@@ -31,6 +31,9 @@ test('a through partition masks the exposed wall face and separates trim on eith
     near(face.net,1.9*H);
     near(face.gross,1.9*H);
   }
+  const backTakeoff = wallSideTotals(faces,back.id,1);
+  near(backTakeoff.length,3.8);
+  near(backTakeoff.net,3.8*H);
   const t = trimTemplate('flat-panel',null,back,1);
   const lay = trimLayout(t,back,[],trimFaceContext({ walls, heightOf })(t,back));
   assert.equal(lay.rects.length,2);
