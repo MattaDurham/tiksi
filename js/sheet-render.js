@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { buildPropertyGroup, wallCapRects, disposeBuilt, roomInteriorPoint } from './geometry.js';
+import { programTagSelection } from './program-tags.js';
 import { loadScanObject, applyScanTransform, disposeScanObject } from './scans.js';
 import { detectModelTags, applyModelTagVisibility, applyPlanTagVisibility } from './tags-scene.js';
 import { pendingTextureJobs } from './textures.js';
@@ -79,7 +80,7 @@ async function scanObject(scan, context) {
 
 // What decides which parts a view shows: the tags, every assignment and the view's own overrides.
 export function tagSignature(prop, v) {
-  return JSON.stringify([prop.tags, prop.tagOf, prop.tagDefaults, prop.tagUntaggedVisible, prop.hidden || null, prop.phaseOf || null, prop.phaseShown || null,
+  return JSON.stringify([programTagSelection(prop), prop.tags, prop.tagOf, prop.tagDefaults, prop.tagUntaggedVisible, prop.hidden || null, prop.phaseOf || null, prop.phaseShown || null,
     ['walls', 'openings', 'rooms', 'fixtures', 'trims', 'scans'].flatMap(k => (prop[k] || []).filter(r => r && r.projectId).map(r => r.id + '>' + r.projectId)), (v && v.tags) || null]);
 }
 // Show or hide the built model's parts for one view (the group is shared between views).

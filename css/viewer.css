@@ -318,6 +318,10 @@ html.touch .v-light-list summary { padding: 8px 0; }
 .v-tags .v-tag-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin: 8px 0; }
 .v-tags .v-tag-add input { min-width: 0; font: inherit; font-size: 12px; padding: 5px 6px; background: transparent; color: var(--ink); border: 1px solid var(--line-2); border-radius: 4px; }
 .v-tags .v-tag-add .btn { margin: 0; }
+.v-tags .v-tag-links { padding: 8px 0; font-size: 12px; }
+.v-tags .v-tag-links summary { cursor: pointer; }
+.v-tags .v-tag-links label { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; padding: 3px 0; }
+.v-tags .v-tag-links select { min-width: 0; width: 100%; }
 
 /* ---------- saved views: tabs over the model (top left) ---------- */
 .v-views { position: absolute; top: 12px; left: 12px; right: 92px; z-index: 6; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; pointer-events: none; }

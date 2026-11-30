@@ -22,7 +22,7 @@ import { reserveOpeningMarks } from './opening-schedule.js';
 
 import { wallHeightOf, levelOfWall, levelOfRoom, levelHeight, roomsOn, wallsOn, openingsOn, uid } from './store.js';
 import { openingSpans, wallSolids, baseboardDetail, wallFaceMaterialIds, wallSides, doorGlassBand, plainOpening, doorDetail, windowDetail, doorShownOpen, doorGlass, leafGlazing } from './wall-solids.js';
-import { tagIdOf, tagById, phaseOfKey, phasedTagName, phaseShown, PHASES, PHASE_FOLDER, splitPhaseName, setPhase } from './tags.js';
+import { tagShown, tagIdOf, tagById, phaseOfKey, phasedTagName, phaseShown, PHASES, PHASE_FOLDER, splitPhaseName, setPhase } from './tags.js';
 import { thresholdFloors } from './threshold-floors.js';
 import { fixtureShape, fixtureMirrorParams, fixtureLocalFrame, fixtureParts, fixtureLabel, fixturesOn, normaliseFixture, FIXTURE_FALLBACK } from './fixtures.js';
 import { trimMeshParts } from './trim-mesh.js';
@@ -313,7 +313,7 @@ export function mirrorSpec(prop, materials, legacy = false) {
     format: MIRROR_FORMAT, version: 1,
     property: { id: prop.id, name: prop.name || '' },
     levels: (prop.levels || []).map(l => ({ id: l.id, name: l.name, elevation: l.elevation, height: l.height })),
-    tags: (prop.tags || []).flatMap(t => PHASES.map(ph => ({ name: phasedTagName(t.name, ph), visible: t.visible !== false && phaseShown(prop, t.id, ph), folder: PHASE_FOLDER[ph] }))),
+    tags: (prop.tags || []).flatMap(t => PHASES.map(ph => ({ name: phasedTagName(t.name, ph), visible: tagShown(prop, t.id) && phaseShown(prop, t.id, ph), folder: PHASE_FOLDER[ph] }))),
     walls, rooms, fixtures, elements,
     views: (prop.savedViews || []).filter(v => mirrorsView(v) && state.has(v.id)).map(v => viewScene(prop, v)),
     underlays: (prop.levels || []).map(l => underlayOf(l)).filter(Boolean),

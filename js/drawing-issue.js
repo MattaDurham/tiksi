@@ -5,6 +5,7 @@ import { paperOf, planCallouts, viewportProblems } from './doc-sets.js';
 import { duplicateOpeningMarks } from './opening-schedule.js';
 import { photoBytes } from './photos-store.js';
 import { sha256 } from './sha256.js';
+import { syncProgramTags } from './program-tags.js';
 import { sheetSvg } from './sheet-compose.js';
 
 export function drawingInputs(data, propertyId, setId) {
@@ -12,7 +13,7 @@ export function drawingInputs(data, propertyId, setId) {
   const current = slice?.properties[0], set = current?.docSets?.find(s => s.id === setId);
   if (!set) return null;
   const keys = ['id', 'name', 'address', 'wallHeight', 'walls', 'openings', 'openingMarks', 'rooms', 'fixtures', 'trims',
-    'tagOf', 'tags', 'tagDefaults', 'tagUntaggedVisible', 'hidden', 'phaseOf', 'phaseShown'];
+    'tagOf', 'tags', 'tagDefaults', 'tagUntaggedVisible', 'programTags', 'hidden', 'phaseOf', 'phaseShown'];
   const property = Object.fromEntries(keys.map(key => [key, current[key]]));
   property.levels = current.levels.map(({ plan, ...level }) => level);
   const views = set.sheets.flatMap(s => s.viewports);
@@ -49,6 +50,7 @@ export async function captureDrawing(data, propertyId, setId) {
   if (!drawing) throw new Error('This drawing set is no longer in the project.');
   const { property, photoIds, schedules, history, set } = drawing;
   const baseline = structuredClone(drawing);
+  syncProgramTags({ properties: [property], projects: schedules.projects });
   set.revisions = [...history];
   const bytes = new Map(), hashes = {}, meshes = new Map();
   for (const id of photoIds) {

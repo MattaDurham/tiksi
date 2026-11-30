@@ -11,6 +11,7 @@ import { normalisePieceProjects } from './project-pieces.js';
 import { normalizeDocSets } from './doc-sets.js';
 import { reserveOpeningMarks } from './opening-schedule.js';
 import { normalizeTags } from './tags.js';
+import { syncProgramTags } from './program-tags.js';
 import { normalizeSavedViews } from './saved-views.js';
 import { isPictureRef, inlineBundlePictures } from './picture-assets.js';
 import { normalizeOnePager, emptyOnePager } from './one-pager-record.js';
@@ -72,9 +73,13 @@ export async function finishBrowserMigration({ clearFiles = true } = {}) {
   if (!legacyDeletion.done) await legacyDeletion.promise;
 }
 export function touch() {
-  // Notify + debounced autosave. Record new marks before observers draw the geometry.
-  const property = ws.data && activeProperty();
-  if (property) reserveOpeningMarks(property);
+  // Update model-derived data before observers redraw.
+  if (ws.data) {
+    syncProgramTags(ws.data);
+    const property = activeProperty();
+    if (property) reserveOpeningMarks(property);
+  }
+  // Notify + debounced autosave.
   for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
   setSaveStatus('SAVING', true);
   clearTimeout(saveTimer);
@@ -895,6 +900,7 @@ function migrate(d) {
   fixParents(d);
   // A piece of the model may name the project (or subproject) it belongs to (project-pieces.js).
   normalisePieceProjects(d);
+  syncProgramTags(d);
   d.version = SCHEMA_VERSION;
   return d;
 }
