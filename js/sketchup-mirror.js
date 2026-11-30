@@ -1,3 +1,4 @@
+import { reserveOpeningMarks } from './opening-schedule.js';
 // SketchUp mirror. With a project folder linked and the local server able to reach an
 // installed SketchUp, every <name>.tiksi in the folder has a <name>.skp beside it:
 //
@@ -527,6 +528,7 @@ export function mergeMirror(prop, read, synced, seenBefore) {
     else prop.rooms = prop.rooms.filter(r => r.id !== id);
     report.deleted.push(id);
   }
+  if (report.added.some(id => prop.openings.some(o => o.id === id))) reserveOpeningMarks(prop);
   return report;
 }
 

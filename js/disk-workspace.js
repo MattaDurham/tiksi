@@ -720,15 +720,16 @@ export async function connectDiskWorkspace({ hadLocal, onRemote }) {
     if (ids.size) sharedArriving(ids);
   }
   let waitingForUse = null;
-  async function cycle() {
+  async function cycle(issue) {
     round++; reusedEarlier = false;
     await whenHydrated();
     const head = await (await request('/head')).json();
     await codeServed(head.codeVersion);
+    if (issue && head.revision !== revision) throw new Error('The saved project changed. Reopen the set and check it again.');
     // A newer copy that waits for the field in use is not read again at every look.
-    if (!pending && waitingForUse === head.revision && inUse()) return;
+    if (!issue && !pending && waitingForUse === head.revision && inUse()) return;
     waitingForUse = null;
-    if (!pending && head.revision === revision) {
+    if (!issue && !pending && head.revision === revision) {
       if (cleanupNotice) {
         await cleanupMigration();
         status(cleanupNotice ? 'SAVED TO DISK — CLOSE OLDER TIKSI TABS' : 'SAVED TO DISK', cleanupNotice);
@@ -776,10 +777,12 @@ export async function connectDiskWorkspace({ hadLocal, onRemote }) {
       if (edits !== was) saved = pictures ? await pictures.slimStored(() => ws.data) : { data: copy(ws.data) };
     }
     const sentData = view.shared(saved.data, base?.data);
+    const issueData = issue ? copy(sentData) : sentData;
+    if (issue) { issue.verify(ws.data); issue.attach(issueData); }
     const uploadedFiles = new Map();
-    const sentAssets = { ...await fileManifest(sentData, assets, listAllFileIds(sentData), uploadedFiles), ...pictureAssets(sentData) };
+    const sentAssets = { ...await fileManifest(issueData, assets, listAllFileIds(issueData), uploadedFiles), ...pictureAssets(issueData) };
     if (migration && !migrationPack) migrationPack = { data: legacyRecovery, assets: await fileManifest(legacyRecovery, {}, legacyIds) };
-    const local = { data: sentData, assets: sentAssets };
+    const local = { data: issueData, assets: sentAssets };
     // Compare like with like: a picture this client already stored reads as its reference on
     // every side, so a copy saved before pictures were files never looks like an edit to them.
     const known = state => state && pictures ? { ...state, data: pictures.slim(state.data).data } : state;
@@ -821,9 +824,17 @@ export async function connectDiskWorkspace({ hadLocal, onRemote }) {
     await keepUnsent();
     let reply;
     try {
+      if (issue) issue.verify(ws.data);
       reply = await (await request('', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body })).json();
     } catch (error) {
       savedSlices = { revision: -1, json: {} };
+      if (issue) {
+        // A failed issue is absent from the open workspace. A lost response after a
+        // successful write can be recovered by the next sync of the acknowledged bytes.
+        if (await committedAlready([saveId])) return;
+        if (error.status === 409) throw new Error('The saved project changed. Reopen the set and check it again.');
+        throw error;
+      }
       // The Mac did not accept the save, and this round counted on originals acknowledged in
       // an earlier one: upload them again and try once more. A round that uploaded every
       // original itself has nothing to send again, so its refusal stands.
@@ -890,6 +901,15 @@ export async function connectDiskWorkspace({ hadLocal, onRemote }) {
       error.unfinished = true; throw error;
     })().finally(() => { running = null; keepUnsent(); });
     return running;
+  }
+  async function commitDrawingIssue(issue) {
+    await sync();
+    issue.verify(ws.data);
+    running = cycle(issue).finally(() => { running = null; keepUnsent(); });
+    await running;
+    // Normally the write already applied the new issue. Confirm after an interrupted response too.
+    if (!issue.present(ws.data)) await sync();
+    if (!issue.present(ws.data)) throw new Error('The drawing issue could not be confirmed on disk.');
   }
   if (hadLocal) {
     try {
@@ -969,7 +989,7 @@ export async function connectDiskWorkspace({ hadLocal, onRemote }) {
     catch (error) { console.warn('disk mirror:', error.message); }
     finally { mirrorRunning = false; }
   }
-  diskWorkspace = { sync, changed,
+  diskWorkspace = { sync, changed, commitDrawingIssue, get savedRevision() { return revision; },
     // RESTART TIKSI (js/restart.js): what is waiting is saved first, then the Mac's server starts
     // again with the code now in its folder (server/restart.py). A long job running on the Mac
     // refuses it with code 'busy' unless `force`.

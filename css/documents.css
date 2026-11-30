@@ -40,7 +40,7 @@
 .dc-paper .dc-vp-hit { cursor: move; }
 .dc-paper .dc-vp-handle { cursor: nwse-resize; }
 .dc-blank { color: var(--faint); font-size: 13px; text-align: center; margin-top: 18vh; }
-.dc-status { min-height: 22px; padding: 3px 12px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); background: var(--panel); }
+.dc-status { min-height: 22px; padding: 3px 12px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); background: var(--panel); white-space: pre-line; max-height: 140px; overflow: auto; }
 .dc-viewer { display: grid; place-items: start center; }
 .dc-viewer-page { color: var(--faint); font-size: 12px; }
 .dc-viewer-page img { max-width: 100%; background: #fff; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6); display: block; }
@@ -88,3 +88,9 @@
 .dc-tag-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 8px; align-items: center; }
 .dc-tag-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-tag-row select { min-width: 0; width: 100%; }
+
+.dc-pdf-paper { position: relative; display: inline-block; max-width: 100%; }
+.dc-pdf-link { position: absolute; background: transparent; border: 0; padding: 0; cursor: pointer; }
+.dc-pdf-link:hover, .dc-pdf-link:focus-visible { outline: 1px solid #b3261e; }
+.dc-mark-fix { display: flex; align-items: start; justify-content: space-between; gap: 6px; margin: 6px 0; overflow-wrap: anywhere; }
+.dc-issue-info code { display: block; overflow-wrap: anywhere; }

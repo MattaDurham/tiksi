@@ -373,13 +373,13 @@ async function buildPoints(buffer, e, scan, inner, wrapper, hooks) {
 async function buildMesh(buffer, e, scan, inner, hooks) {
   hooks && hooks.progress && hooks.progress('Loading ' + scan.name, 0.5);
   let obj;
-  if (preparedMesh?.id === scan.id) { obj = preparedMesh.object; clearTimeout(preparedMesh.timer); preparedMesh = null; }
+  if (!hooks?.sourceBuffer && preparedMesh?.id === scan.id) { obj = preparedMesh.object; clearTimeout(preparedMesh.timer); preparedMesh = null; }
   else obj = await loadMesh(buffer, e);
   // Before anything reaches the graphics card: the file's own pictures, no larger than this
   // device takes (hooks.textureLimit, from render-quality.js deviceLimits).
   const limit = hooks && hooks.textureLimit;
   const shrunk = await capModelTextures(obj, limit);
-  await applyModelMaterials(scan, obj);
+  await applyModelMaterials(scan, obj, hooks?.materials);
   sharpenModelTextures(obj, hooks && hooks.renderer ? Math.min(16, hooks.renderer.capabilities.getMaxAnisotropy()) : 1);
   let count = 0;
   obj.traverse(o => { if (o.isMesh) {
@@ -456,7 +456,7 @@ export function redoSplatAfterContextLoss(obj) {
 // A scan over the device's size limit (hooks.scanBytes) is not parsed: the load stops with an
 // error marked `tooLarge` that carries the file's size, unless `force` says to load it anyway.
 export async function loadScanObject(scan, hooks, wanted, force = false) {
-  const rec = await getFile(scan.id);
+  const rec = hooks?.sourceBuffer ? { buffer: hooks.sourceBuffer } : await getFile(scan.id);
   if (wanted && !wanted()) return null;
   if (rec && rec.buffer && hooks && hooks.scanSize) hooks.scanSize(scan, rec.buffer.byteLength);
   if (rec && rec.buffer && !force && scanTooLarge(rec.buffer.byteLength, hooks && hooks.scanBytes)) {

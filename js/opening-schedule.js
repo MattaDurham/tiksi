@@ -1,11 +1,9 @@
+import { windowDetail } from './wall-solids.js';
 import { openingDimensions } from './opening-dimensions.js';
 // Opening schedule: every door and window numbered (D1.., W1..) with the rooms it joins and
 // its size, for an owner to correct by number. Pure data, no DOM; PLAN draws the tags.
 //
-// Numbers run over the whole property: levels bottom to top, then a reading-order sweep of
-// each level (bands of BAND m from the top of the plan, left to right inside a band, id last).
-// A number depends only on where openings sit, so editing a size, a wall finish or another
-// level never renumbers anything; adding or moving an opening shifts only the ones after it.
+// Existing properties are seeded in reading order; an assigned mark follows its opening ID.
 import { openingProblems } from './opening-validation.js';
 import { wallFaces, faceAt, pointInPolygon } from './roomfill.js';
 
@@ -48,8 +46,7 @@ function area(pts) {
   return a / 2;
 }
 
-// Rows for every opening on the property (or on `levelId` only), numbered as described above.
-export function openingSchedule(prop, levelId = null) {
+function placedOpenings(prop) {
   const levels = (prop.levels || []).slice().sort((a, b) => a.elevation - b.elevation || String(a.id).localeCompare(String(b.id)));
   const levelRank = new Map(levels.map((l, i) => [l.id, i]));
   const none = { id: '', name: '', elevation: 0 }, lv = rec => levelOf(prop, rec) || none;
@@ -62,23 +59,80 @@ export function openingSchedule(prop, levelId = null) {
   }
   placed.sort((a, b) => a.rank - b.rank || Math.floor(a.f.cy / BAND) - Math.floor(b.f.cy / BAND) ||
     a.f.cx - b.f.cx || String(a.o.id).localeCompare(String(b.o.id)));
-  const count = { door: 0, window: 0 }, ctx = new Map();
+  return placed;
+}
+
+const markPattern = /^([DW])([1-9][0-9]{0,8})$/;
+const openingPrefix = o => o.type === 'window' ? 'W' : 'D';
+
+// All entries are reservations, including openings absent after a deletion or undo.
+export function openingMarks(prop, placed = placedOpenings(prop)) {
+  const marks = new Map(), max = { D: 0, W: 0 };
+  for (const [id, mark] of Object.entries(prop.openingMarks || {})) {
+    const parts = typeof mark === 'string' && markPattern.exec(mark);
+    if (!parts) continue;
+    marks.set(id, mark);
+    max[parts[1]] = Math.max(max[parts[1]], Number(parts[2]));
+  }
+  for (const { o } of placed) {
+    const prefix = openingPrefix(o);
+    if (!marks.has(o.id)) marks.set(o.id, prefix + (++max[prefix]));
+  }
+  return marks;
+}
+
+export function reserveOpeningMarks(prop) {
+  if (prop.openingMarks && (prop.openings || []).every(o => Object.hasOwn(prop.openingMarks, o.id) && markPattern.test(prop.openingMarks[o.id]))) return;
+  const marks = Object.fromEntries(openingMarks(prop));
+  if (Object.keys(marks).length || prop.openingMarks) prop.openingMarks = marks;
+}
+
+export function duplicateOpeningMarks(prop) {
+  const idsByMark = new Map();
+  for (const [id, mark] of openingMarks(prop)) {
+    if (!idsByMark.has(mark)) idsByMark.set(mark, []);
+    idsByMark.get(mark).push(id);
+  }
+  return [...idsByMark].filter(([, ids]) => ids.length > 1);
+}
+
+export function openingMarkWasIssued(prop, id, mark) {
+  return (prop.docSets || []).some(set => set.revisions.some(r =>
+    Object.hasOwn(r.openingMarks || {}, id) && r.openingMarks[id] === mark));
+}
+
+export function replaceDuplicateOpeningMark(prop, id) {
+  const marks = openingMarks(prop);
+  const mark = marks.get(id);
+  if (!mark || openingMarkWasIssued(prop, id, mark) || !duplicateOpeningMarks(prop).some(([, ids]) => ids.includes(id))) return '';
+  const prefix = mark[0];
+  const next = Math.max(0, ...[...marks.values()].filter(m => m[0] === prefix).map(m => Number(m.slice(1)))) + 1;
+  marks.set(id, prefix + next);
+  prop.openingMarks = Object.fromEntries(marks);
+  return marks.get(id);
+}
+
+// Rows for every opening on the property (or on one level). Reading a schedule is pure.
+export function openingSchedule(prop, levelId = null) {
+  const placed = placedOpenings(prop);
+  const marks = openingMarks(prop, placed), ctx = new Map();
   const rows = [];
   for (const { o, f, level } of placed) {
     const type = o.type === 'window' ? 'window' : 'door';
-    const number = (type === 'door' ? 'D' : 'W') + (++count[type]);
+    const number = marks.get(o.id);
+    const profile = type === 'window' ? windowDetail(o, o.width, o.height).type : null;
     if (levelId && level.id !== levelId) continue;
     let c = ctx.get(level.id);
     if (!c) {
-      const walls = (prop.walls || []).filter(w => lv(w) === level);
-      c = { rooms: (prop.rooms || []).filter(r => lv(r) === level), faces: wallFaces(walls) };
+      const walls = (prop.walls || []).filter(w => (levelOf(prop, w)?.id || '') === level.id);
+      c = { rooms: (prop.rooms || []).filter(r => (levelOf(prop, r)?.id || '') === level.id), faces: wallFaces(walls) };
       ctx.set(level.id, c);
     }
     const off = (f.w.thickness || 0.114) / 2 + PROBE, nx = -f.uy, ny = f.ux;
     const sides = [sideName(c.rooms, c.faces, f.cx + nx * off, f.cy + ny * off), sideName(c.rooms, c.faces, f.cx - nx * off, f.cy - ny * off)];
     // Inside first, so a door reads "Kitchen / Exterior" rather than the other way round.
     if (sides[0].name === 'Exterior' && sides[1].name !== 'Exterior') sides.reverse();
-    rows.push({ id: o.id, number, type, levelId: level.id, levelName: level.name || '', wallId: f.w.id,
+    rows.push({ id: o.id, number, type, operation: profile === 'legacy' ? null : profile, levelId: level.id, levelName: level.name || '', wallId: f.w.id,
       width: o.width, height: o.height, dimensionType: 'wall-opening', slabWidth: type === 'door' ? openingDimensions(prop,o).slabWidth : null, problems: openingProblems(prop, o), sill: type === 'window' ? (o.sill ?? null) : null,
       cx: f.cx, cy: f.cy, ux: f.ux, uy: f.uy, sides });
   }

@@ -58,6 +58,44 @@
         "count": 2,
         "sha256": "8ec39479cb5786ee89abf47e76edc23a29decc39459a0d7dfbf8091c208b265c"
       }
+    },
+    {
+      "name": "pdfkit",
+      "version": "0.21.0",
+      "source": "https://registry.npmjs.org/pdfkit/-/pdfkit-0.21.0.tgz",
+      "license": "MIT",
+      "paths": [
+        "drawing-pdf/pdfkit.js",
+        "drawing-pdf/pdfkit-LICENSE.txt"
+      ],
+      "files": {
+        "drawing-pdf/pdfkit.js": "73cc52b76a8dfd06f3782cc09026c09e0177772952f28a3e8ea36cff45595e11",
+        "drawing-pdf/pdfkit-LICENSE.txt": "5f0d5197d2b5d91f41de43143b0be42fb55515bc2b894f2a9b62de9f7056c0f8"
+      },
+      "from": "js/pdfkit.standalone.js and LICENSE (renamed)",
+      "allFiles": {
+        "count": 2,
+        "sha256": "f4d3e400ee5dd8fdac9a1b56ec8bfa6e08c76a2e2899c135dd8becb51c9b4fb2"
+      }
+    },
+    {
+      "name": "svg-to-pdfkit",
+      "version": "0.1.8",
+      "source": "https://registry.npmjs.org/svg-to-pdfkit/-/svg-to-pdfkit-0.1.8.tgz",
+      "license": "MIT",
+      "paths": [
+        "drawing-pdf/svg-to-pdfkit.js",
+        "drawing-pdf/svg-to-pdfkit-LICENSE.txt"
+      ],
+      "files": {
+        "drawing-pdf/svg-to-pdfkit.js": "35a3a8ca96712459f3d9ee0878cb40f7e50c679161f39963202714b6cf7c8ea6",
+        "drawing-pdf/svg-to-pdfkit-LICENSE.txt": "97a9a454169e8bb54afa875ba1741ac77f2a3b8cfac57e06c7e54f4467776ed8"
+      },
+      "from": "source.js and LICENSE (renamed)",
+      "allFiles": {
+        "count": 2,
+        "sha256": "fbd5e42691a178f369abd0293c3862234d071f5992f0ad704b918f92d4a9a5d5"
+      }
     }
   ]
 }

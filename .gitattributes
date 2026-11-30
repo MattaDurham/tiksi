@@ -1,2 +1,5 @@
 # Generated PDF streams and cross-reference tables are binary document content.
 *.pdf binary
+
+# Keep these upstream JavaScript files byte-for-byte for vendor verification.
+vendor/drawing-pdf/*.js -text whitespace=-blank-at-eol,-space-before-tab,cr-at-eol

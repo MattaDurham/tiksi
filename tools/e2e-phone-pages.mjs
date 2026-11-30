@@ -411,11 +411,9 @@ async function run(label, engine, profile) {
       await page.waitForTimeout(500);
       check(sideways.viewer && sideways.cols === 2 && sideways.main.x >= 200 && Math.abs(sideways.main.h - sideways.layout.h) <= 2, label + ': DOCUMENTS on a phone turned sideways keeps the viewer, the sheet at full height beside the lists (' + JSON.stringify(sideways) + ')');
       const docs = await page.evaluate(async () => {
-        const dc = await import('/js/documentcenter.js'); const { PAPERS } = await import('/js/doc-sets.js');
-        return { dpi: PAPERS.map(p => [p.id, dc.sheetDpi(p), Math.round(p.w * dc.sheetDpi(p)) * Math.round(p.h * dc.sheetDpi(p))]),
-          shown: dc.openedWords({ action: 'shown', path: 'Specs/Order.webloc', folder: '/x' }), opened: dc.openedWords({ action: 'opened', path: 'Specs/Range.pdf', folder: '/x' }) };
+        const dc = await import('/js/documentcenter.js');
+        return { shown: dc.openedWords({ action: 'shown', path: 'Specs/Order.webloc', folder: '/x' }), opened: dc.openedWords({ action: 'opened', path: 'Specs/Range.pdf', folder: '/x' }) };
       });
-      check(docs.dpi.every(([, , px]) => px <= 16e6) && docs.dpi.find(([id]) => id === 'tabloid')[1] === 292, label + ': sheets saved on a touch device stay under 16 million pixels (' + docs.dpi.map(d => d[0] + ' ' + d[1]).join(', ') + ')');
       check(docs.shown === 'Showed Specs/Order.webloc in Finder (not a document, so it was not opened).' && docs.opened === 'Opened Specs/Range.pdf on this Mac.', label + ': a file only shown in Finder is said to be shown, not opened');
     });
 

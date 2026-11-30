@@ -183,7 +183,7 @@ try {
     window.__offSeen = window.__store.onChange(() => window.__seen.push(window.__store.activeProperty().docSets[0].revisions.length));
   });
   await page.locator('[data-save]').click();
-  // Any change elsewhere redraws the sheet while the PDF renders, with the new revision on it.
+  // An unrelated redraw during rendering still sees only committed revisions.
   await page.evaluate(() => window.__store.touch());
   await page.waitForFunction(() => /could not be made/.test(document.querySelector('[data-status]')?.textContent || ''), null, { timeout: 120000 });
   await page.evaluate(() => window.__restorePut());
@@ -191,43 +191,41 @@ try {
   check(afterFail.revs === 0 && afterFail.docs === 0 && /Synthetic full disk/.test(await page.locator('[data-status]').textContent()), 'a PDF that cannot be stored leaves no revision without a file, and says why');
   check(/None saved yet/.test(await page.locator('.dc-paper svg').innerHTML()), 'the title block still lists no revision');
   const seen = await page.evaluate(() => { window.__offSeen(); return window.__seen; });
-  check(seen.includes(1) && seen.at(-1) === 0, 'the failed save marks the project changed after dropping the revision, so a save made meanwhile is put right (' + seen.join(', ') + ')');
+  check(seen.length && seen.every(n => n === 0), 'the staged revision is never visible in the working set');
 
-  // A browser that cannot make an image that large hands back nothing: the save fails and says
-  // so, and leaves no revision, instead of storing blank pages.
+  // A required bitmap that fails to render blocks the issue and names the drawing.
   await page.evaluate(() => {
-    const toBlob = HTMLCanvasElement.prototype.toBlob;
-    window.__restoreBlob = () => { HTMLCanvasElement.prototype.toBlob = toBlob; };
-    HTMLCanvasElement.prototype.toBlob = function (cb, ...rest) { if (this.width > 4000) return cb(null); return toBlob.call(this, cb, ...rest); };
+    const toDataURL = HTMLCanvasElement.prototype.toDataURL;
+    window.__restoreCanvas = () => { HTMLCanvasElement.prototype.toDataURL = toDataURL; };
+    HTMLCanvasElement.prototype.toDataURL = function (type, quality) {
+      if (type === 'image/jpeg' && document.querySelector('[data-status]')?.textContent.startsWith('Rendering sheet')) return 'data:,';
+      return toDataURL.call(this, type, quality);
+    };
   });
   await page.locator('[data-save]').click();
-  await page.waitForFunction(() => /could not draw sheet/.test(document.querySelector('[data-status]')?.textContent || ''), null, { timeout: 120000 });
-  await page.evaluate(() => window.__restoreBlob());
+  await page.waitForFunction(() => /Could not render/.test(document.querySelector('[data-status]')?.textContent || ''));
+  await page.evaluate(() => window.__restoreCanvas());
   const afterBlank = await prop('return { revs: p.docSets[0].revisions.length, docs: p.photos.filter(x => x.kind === "document").length }');
-  check(afterBlank.revs === 0 && afterBlank.docs === 0, 'a sheet image the browser cannot make leaves no revision');
-  check(await page.locator('[data-status]').textContent() === 'The PDF could not be made: this browser could not draw sheet 1 as a 5100 x 3300 pixel image (300 dpi)', 'and says which sheet and size failed');
-
-  const sizes = await page.evaluate(async () => {
-    const { sheetDpi } = await import('/js/documentcenter.js'); const { PAPERS } = await import('/js/doc-sets.js');
-    const size = (p, touch) => { const d = sheetDpi(p, touch); return { id: p.id, dpi: d, px: Math.round(p.w * d) * Math.round(p.h * d) }; };
-    return { touch: PAPERS.map(p => size(p, true)), mac: PAPERS.map(p => size(p, false)), here: PAPERS.map(p => sheetDpi(p)) };
-  });
-  check(sizes.touch.every(s => s.px <= 16e6) && sizes.touch.find(s => s.id === 'tabloid').dpi === 292, 'on a touch device every paper size stays under 16 million pixels, which iPhone and iPad Safari can draw (' + sizes.touch.map(s => s.id + ' ' + s.dpi + ' dpi').join(', ') + ')');
-  check(sizes.mac.every(s => s.dpi === 300) && sizes.here.every(d => d === 300), 'on a computer every paper is drawn at 300 dpi, never under the 150 dpi of before (' + sizes.mac.map(s => s.id + ' ' + s.dpi + ' dpi').join(', ') + ')');
+  check(afterBlank.revs === 0 && afterBlank.docs === 0 && /A1 · Could not render/.test(await page.locator('[data-status]').textContent()), 'a missing viewport blocks the issue and identifies its sheet');
 
   // Save a PDF of the set into the property as revision 1.
   await page.locator('[data-save]').click();
   await page.waitForFunction(() => /Saved/.test(document.querySelector('[data-status]')?.textContent || ''), null, { timeout: 120000 });
-  check(/\(sheets at 300 dpi\)\.$/.test(await page.locator('[data-status]').textContent()), 'the save says the resolution it used');
   const info = await page.evaluate(async () => {
     const s = await import('/js/store.js'); const { photoBytes } = await import('/js/photos-store.js');
     const p = s.activeProperty(); const r = p.docSets[0].revisions[0]; const d = p.photos.find(x => x.id === r.documentId);
-    const b = new Uint8Array(await photoBytes(d.id)); const t = new TextDecoder('latin1').decode(b);
-    return { n: r.n, name: d.name, mime: d.mime, pages: d.pageCount, head: t.slice(0, 8), count: (t.match(/\/Type \/Page /g) || []).length, widths: [...t.matchAll(/\/Width (\d+)/g)].map(m => +m[1]) };
+    const pdfjs = await import('/vendor/pdfjs/pdf.min.js');
+    pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.js';
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await photoBytes(d.id)) }).promise;
+    const pg = await pdf.getPage(1);
+    const [text, operators] = await Promise.all([pg.getTextContent(), pg.getOperatorList()]);
+    return { n: r.n, name: d.name, mime: d.mime, pages: d.pageCount, parsedPages: pdf.numPages,
+      text: text.items.map(t => t.str).join(' '), paths: operators.fnArray.includes(pdfjs.OPS.constructPath),
+      images: operators.fnArray.filter(op => op === pdfjs.OPS.paintImageXObject).length };
   });
   check(info.n === 1 && info.mime === 'application/pdf' && /rev 1/.test(info.name), 'SAVE PDF TO PROJECT stores revision 1 as a PDF document (' + info.name + ')');
-  check(info.head === '%PDF-1.4' && info.count === 2 && info.pages === 2, 'the PDF has one page per sheet (' + info.count + ')');
-  check(info.widths.length === 2 && info.widths.every(w => w === 17 * 300), 'each tabloid sheet is drawn at 300 dpi on a computer, so small dimensions stay sharp (' + info.widths.join(', ') + ' px wide)');
+  check(info.parsedPages === 2 && info.pages === 2, 'the PDF has one page per sheet');
+  check(info.paths && info.images > 0 && info.text.includes('Test House'), 'the saved sheet contains vector paths, raster viewports and searchable title text');
   check(/>1 {3}\d{4}-\d{2}-\d{2} {3}Issued</.test(await page.locator('.dc-paper svg').innerHTML()), 'the title block lists revision 1');
   await page.locator('[data-doc]').first().click();
   await page.locator('.dc-viewer-page img').waitFor();

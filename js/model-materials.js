@@ -166,17 +166,18 @@ export function boundRecord(scan, key) {
 }
 
 const TEXTURE_WAIT_MS = 30000;
-export async function applyModelMaterials(scan, root) {
+export async function applyModelMaterials(scan, root, opts) {
   const slots = modelMaterialSlots(root);
-  if (migrateMaterialKeys(scan, root)) touch();
+  if (migrateMaterialKeys(scan, root) && !opts) touch();
+  const lookup = opts?.materialLookup || materialById;
   // One replacement per library record for the whole model, shared by every part of every model
   // material bound to it. It is a copy of the library's cached material (with copied textures),
   // so disposing the model or x-ray never touches the library's own.
   const byRecord = new Map(), bySlot = new Map();
   for (const slot of slots) {
-    const record = boundRecord(scan, slot.key);
+    const record = lookup(scan.materialBindings?.[slot.key]);
     if (!record) continue;
-    if (!byRecord.has(record.id)) byRecord.set(record.id, materialFor(record));
+    if (!byRecord.has(record.id)) byRecord.set(record.id, materialFor(record, opts));
     bySlot.set(slot.material, record.id);
   }
   // The copies below are made from the library's materials as they are at that moment, so wait
@@ -184,8 +185,8 @@ export async function applyModelMaterials(scan, root) {
   // for every set anyone had asked for, and to fail the whole model after 30 seconds). A set
   // still not there after TEXTURE_WAIT_MS does not fail the model: that record is shown in its
   // plain colour until MODEL is next opened.
-  const records = [...byRecord.keys()].map(materialById).filter(Boolean);
-  const ready = Promise.all(records.map(record => new Promise(done => whenMaterialReady(record, done))));
+  const records = [...byRecord.keys()].map(lookup).filter(Boolean);
+  const ready = Promise.all(records.map(record => new Promise(done => whenMaterialReady(record, done, opts))));
   let timer = 0;
   const late = records.length ? await Promise.race([ready.then(() => false), new Promise(r => { timer = setTimeout(() => r(true), TEXTURE_WAIT_MS); })]) : false;
   clearTimeout(timer);

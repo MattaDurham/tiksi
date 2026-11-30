@@ -72,11 +72,12 @@ function matFor(record, fallbackColor, fallbackRough, opts) {
 // pieces' hidden ends meet the painted faces edge-on at each seam, where they would otherwise
 // sparkle through a dark colour as a light hairline.
 function capMat(opts) { return flatMat('#e4e1da', 0.95, { ...(opts || {}), polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8 }); }
-function trimMat(opts) { return matFor(materialById('mat-trim'), FALLBACK_TRIM, 0.55, opts); }
+const lookup = (id, opts) => (opts?.materialLookup || materialById)(id);
+function trimMat(opts) { return matFor(lookup('mat-trim', opts), FALLBACK_TRIM, 0.55, opts); }
 // A door's or window's frame, casing and sash: its own paint (o.trimMaterial, put on by PAINT)
 // or the trim paint.
-function openingTrimMat(o, opts) { return o && o.trimMaterial ? matFor(materialById(o.trimMaterial), FALLBACK_TRIM, 0.55, opts) : trimMat(opts); }
-function ceilingMat(id, opts) { return matFor(materialById(id || 'mat-ceiling'), FALLBACK_CEILING, 0.95, opts); }
+function openingTrimMat(o, opts) { return o && o.trimMaterial ? matFor(lookup(o.trimMaterial, opts), FALLBACK_TRIM, 0.55, opts) : trimMat(opts); }
+function ceilingMat(id, opts) { return matFor(lookup(id || 'mat-ceiling', opts), FALLBACK_CEILING, 0.95, opts); }
 
 function glassMat() {
   // One physical glass per build: reflects the environment, refracts what is behind it.
@@ -264,7 +265,7 @@ export function buildFixtureGroup(f, ctx) {
   }
   for (const { part, geos } of byFinish.values()) {
     const rough = part.role === 'top' ? 0.3 : part.role === 'appliance' ? 0.35 : 0.8;
-    const m = mergedMesh(geos, matFor(part.material ? materialById(part.material) : null, FIXTURE_FALLBACK[part.role] || FIXTURE_FALLBACK.body, rough, ctx && ctx.matOpts), { kind: 'fixture', id: f.id });
+    const m = mergedMesh(geos, matFor(part.material ? lookup(part.material, ctx?.matOpts) : null, FIXTURE_FALLBACK[part.role] || FIXTURE_FALLBACK.body, rough, ctx && ctx.matOpts), { kind: 'fixture', id: f.id });
     if (m) group.add(m);
   }
   return group;
@@ -337,7 +338,7 @@ function doorLeaf(o, leafW, leafH, px, rotY, ctx, detail) {
   const ghost = !!(ctx.matOpts && ctx.matOpts.transparent);
   // The leaf wears its own finish, else the paint put on the whole door, else the stock panel door.
   const leafId = detail.leafMaterial || o.trimMaterial || null;
-  const leafFinish = leafId ? matFor(materialById(leafId), '#f1eee7', 0.45, ctx.matOpts) : flatMat('#f1eee7', 0.45, ctx.matOpts);
+  const leafFinish = leafId ? matFor(lookup(leafId, ctx.matOpts), '#f1eee7', 0.45, ctx.matOpts) : flatMat('#f1eee7', 0.45, ctx.matOpts);
   const userData = { kind: 'opening', id: o.id, wallId: ctx.wall.id, noCollide: true };
   const glazing = ghost ? null : leafGlazing(doorGlass(o), leafW, leafH);
   if (glazing) {
@@ -501,7 +502,7 @@ export function buildWallGroup(wall, openings, property, ctx) {
   const faceIds = wallFaceMaterialIds(wall, rooms);
   const mats = new Map();
   const matOf = id => {
-    if (!mats.has(id)) mats.set(id, matFor(materialById(id), FALLBACK_WALL, 0.9, ctx.matOpts));
+    if (!mats.has(id)) mats.set(id, matFor(lookup(id, ctx.matOpts), FALLBACK_WALL, 0.9, ctx.matOpts));
     return mats.get(id);
   };
   // One mesh per distinct material, each taking the faces that wear it.
@@ -637,7 +638,7 @@ export function buildTrimGroup(t, wall, view, openings, ctx) {
   group.position.set(wall.ax, 0, wall.ay);
   group.rotation.y = -Math.atan2(f.uy, f.ux);
   const { parts, layout } = trimMeshParts(t, wall, view, openings);
-  const record = t.material ? materialById(t.material) : null;
+  const record = t.material ? lookup(t.material, ctx.matOpts) : null;
   for (const part of parts) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(part.positions, 3));
@@ -670,7 +671,7 @@ export function buildRoomFloor(room, ctx) {
   // Shape lies in XY; rotate so plan-y becomes world-z, extrusion goes down from the level's
   // height, where the floor's top is. UVs stay in meters.
   geo.rotateX(Math.PI / 2);
-  const mat = matFor(materialById(room.material), FALLBACK_FLOOR, 0.85, ctx && ctx.matOpts);
+  const mat = matFor(lookup(room.material, ctx?.matOpts), FALLBACK_FLOOR, 0.85, ctx && ctx.matOpts);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true; mesh.castShadow = true;
   mesh.userData = { kind: 'room', id: room.id, ...(room.thresholdOf ? { inferredThreshold: true } : {}) };
@@ -765,7 +766,7 @@ export function buildPropertyGroup(property, opts) {
   const root = new THREE.Group();
   root.name = 'property';
   const glass = glassMat();
-  const ctx = { glass };
+  const ctx = { glass, matOpts: opts.materials };
   const hidden = opts.hiddenLevels || null;
   const levels = [];
 

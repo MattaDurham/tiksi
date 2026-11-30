@@ -1,10 +1,10 @@
 // One sheet as SVG: border, title block, viewports with their drawing labels, schedules and text.
-// The same markup is shown in DOCUMENTS and rasterised for the PDF, so what you see is what prints.
+// Preview and PDF use the same markup and paper coordinates.
 
 import { ws, escapeHtml as esc, fmtLen, fmtArea, fmtMoney, polyArea, itemPriced } from './store.js';
 import { scopeEstimate, jobSettings } from './job.js';
 import { openingSchedule } from './opening-schedule.js';
-import { paperOf, drawingArea, scaleLabel, TITLE_BLOCK_W, MARGIN, SCHEDULE_SOURCES, viewportProblems } from './doc-sets.js';
+import { paperOf, drawingArea, scaleLabel, TITLE_BLOCK_W, MARGIN, SCHEDULE_SOURCES, viewportProblems, planCallouts } from './doc-sets.js';
 import { planVectorSvg, planMarksSvg } from './sheet-render.js';
 
 const PT = 72;
@@ -40,15 +40,14 @@ function text(x, y, s, { size = 7, weight = 400, anchor = 'start', fill = '#111'
 
 // ---------- schedules ----------
 
-function scheduleRows(prop, v) {
-  const d = ws.data;
+function scheduleRows(prop, v, d) {
   if (v.source === 'rooms') {
     const lv = new Map((prop.levels || []).map(l => [l.id, l.name]));
     // Room corners sit on wall centre lines, so the area is to the centre lines and says so.
     return { head: ['Room', 'Level', 'Area to wall CL', 'Floor'], widths: [0.3, 0.2, 0.22, 0.28],
       rows: (prop.rooms || []).filter(r => !v.levelId || r.level === v.levelId).map(r => {
         const mat = d.materials.find(m => m.id === r.material);
-        return [r.name || 'Room', lv.get(r.level) || '', fmtArea(Math.abs(polyArea(r.pts || []))), mat ? mat.name : ''];
+        return [r.name || 'Room', lv.get(r.level) || '', fmtArea(Math.abs(polyArea(r.pts || [])), d.settings), mat ? mat.name : ''];
       }) };
   }
   if (v.source === 'products') {
@@ -60,16 +59,20 @@ function scheduleRows(prop, v) {
   if (v.source === 'items') {
     const pr = d.projects.find(p => p.id === v.projectId && p.propertyId === prop.id);
     return { head: ['Item', 'Qty', 'Unit', 'Likely', 'Notes'], widths: [0.34, 0.08, 0.07, 0.11, 0.40], title: pr ? pr.name : 'No project chosen',
-      rows: pr ? pr.items.map(it => [it.name, String(it.qty ?? 1), it.unit || '', itemPriced(it) ? fmtMoney(scopeEstimate(it, jobSettings(pr)).price.likely) : '', it.notes || '']) : [] };
+      rows: pr ? pr.items.map(it => [it.name, String(it.qty ?? 1), it.unit || '', itemPriced(it) ? fmtMoney(scopeEstimate(it, jobSettings(pr, d)).price.likely) : '', it.notes || '']) : [] };
   }
   const rows = openingSchedule(prop, v.levelId || null);
-  return { head: ['Mark', 'Type', 'Width', 'Height', 'Sill', 'Level', 'Between'], widths: [0.08, 0.1, 0.12, 0.12, 0.1, 0.16, 0.32],
-    rows: rows.map(r => [r.number, r.type, fmtLen(r.width), fmtLen(r.height), r.sill == null ? '' : fmtLen(r.sill), r.levelName, r.sides.map(s => s.name).join(' / ')]) };
+  const len = value => fmtLen(value, { settings: d.settings });
+  const operation = { fixed: 'Fixed', casement: 'Casement', 'double-hung': 'Double-hung' };
+  return { head: ['Mark', 'Type', 'Operation', 'Wall opening\nwidth', 'Wall opening\nheight', 'Sill above\nfinished floor', 'Level', 'Between'],
+    widths: [0.07, 0.08, 0.13, 0.13, 0.13, 0.13, 0.11, 0.22],
+    rows: rows.map(r => [r.number, r.type, r.type === 'window' ? (operation[r.operation] || 'Unknown') : '', len(r.width), len(r.height),
+      r.type === 'window' ? (r.sill == null ? 'Unknown' : len(r.sill)) : '', r.levelName, r.sides.map(s => s.name).join(' / ')]) };
 }
 
-function scheduleSvg(prop, v) {
+function scheduleSvg(prop, v, data, problem) {
   const W = v.w * PT, H = v.h * PT;
-  const t = scheduleRows(prop, v);
+  const t = scheduleRows(prop, v, data);
   const size = 6.5, rowH = 10.5;
   const out = [];
   let y = 0;
@@ -77,31 +80,50 @@ function scheduleSvg(prop, v) {
   const xs = [];
   let x = 0;
   for (const w of t.widths) { xs.push(x); x += w * W; }
-  out.push(`<rect x="0" y="${n2(y)}" width="${n2(W)}" height="${rowH + 1}" fill="#ece9e2"/>`);
-  t.head.forEach((h, i) => out.push(text(xs[i] + 3, y + 7.5, fit(h.toUpperCase(), size, t.widths[i] * W - 6), { size: 6, weight: 700 })));
-  y += rowH + 1;
+  const headers = t.head.map(h => h.toUpperCase().split('\n'));
+  const headH = 4 + 7 * Math.max(...headers.map(h => h.length));
+  const cell = (s, i, size) => fit(s, size, t.widths[i] * W - 6);
+  const clipped = new Set();
+  out.push(`<rect x="0" y="${n2(y)}" width="${n2(W)}" height="${headH}" fill="#ece9e2"/>`);
+  headers.forEach((lines, i) => lines.forEach((line, j) => {
+    const value = cell(line, i, 6);
+    if (value !== line) clipped.add(t.head[i].replace('\n', ' '));
+    out.push(text(xs[i] + 3, y + 8 + j * 7, value, { size: 6, weight: 700 }));
+  }));
+  y += headH;
   let shown = 0;
   for (const r of t.rows) {
     if (y + rowH > H - (t.rows.length - shown > 1 ? rowH : 0)) break;
-    r.forEach((c, i) => out.push(text(xs[i] + 3, y + 7.5, fit(c, size, t.widths[i] * W - 6), { size })));
+    r.forEach((c, i) => {
+      const value = cell(c, i, size);
+      if (value !== String(c ?? '')) clipped.add(t.head[i].replace('\n', ' '));
+      out.push(text(xs[i] + 3, y + 7.5, value, { size }));
+    });
     out.push(`<line x1="0" y1="${n2(y + rowH)}" x2="${n2(W)}" y2="${n2(y + rowH)}" stroke="#d6d2c8" stroke-width="0.4"/>`);
     y += rowH; shown++;
   }
-  if (shown < t.rows.length) out.push(text(3, y + 7.5, (t.rows.length - shown) + ' more rows: make this view taller', { size: 6, fill: '#a33' }));
+  if (shown < t.rows.length) {
+    const message = (t.rows.length - shown) + ' more rows: make this view taller';
+    out.push(text(3, y + 7.5, message, { size: 6, fill: '#a33' }));
+    problem?.(message);
+  }
+  if (clipped.size) problem?.('Widen the schedule to fit ' + [...clipped].join(', ') + '.');
   if (!t.rows.length) out.push(text(3, y + 8, 'Nothing to list yet.', { size, fill: '#777' }));
   return out.join('');
 }
 
 // Text that does not fit its box ends with a red note, as a schedule's extra rows do.
-export function textSvg(v) {
+export function textSvg(v, problem) {
   const W = v.w * PT, H = v.h * PT;
   const size = v.fontSize, lh = size * 1.3;
   const all = wrapText(v.text, size, W);
+  if (all.some(line => textWidth(line, size) > W)) problem?.('Make the text box wider to fit its longest word.');
   const fits = Math.max(0, Math.floor((H - size) / lh) + 1);
   const shown = all.length > fits ? all.slice(0, Math.max(0, fits - 1)) : all;
   const out = shown.map((l, i) => text(0, size + i * lh, l, { size, weight: i === 0 && /^[A-Z0-9 ,.'-]{3,}$/.test(l) ? 700 : 400 }));
   if (shown.length < all.length) {
     const more = all.length - shown.length;
+    problem?.('Make the text box taller to fit ' + more + ' more lines.');
     out.push(text(0, Math.min(H - 1, size + shown.length * lh), more + ' more line' + (more === 1 ? '' : 's') + ': make this view taller', { size: Math.min(size, 6), fill: '#a33' }));
   }
   return out.join('');
@@ -121,7 +143,8 @@ function titleBlock(prop, set, sheet, paper, opts) {
     // Four lines at most; longer text says how much is left out instead of stopping silently.
     const all = wrapText(value || '-', size, Wd - 2 * pad), shown = all.length > 4 ? all.slice(0, 3) : all;
     for (const l of shown) { cy += size + 1.5; out.push(text(X + pad, cy, l, { size, weight })); }
-    if (shown.length < all.length) { cy += 7.5; out.push(text(X + pad, cy, (all.length - shown.length) + ' more lines not shown: shorten this', { size: 6, fill: '#a33' })); }
+    if (all.some(line => textWidth(line, size) > Wd - 2 * pad)) opts.problem?.(label + ' is too wide for the title block.');
+    if (shown.length < all.length) { opts.problem?.(label + ' is too long for the title block.'); cy += 7.5; out.push(text(X + pad, cy, (all.length - shown.length) + ' more lines not shown: shorten this', { size: 6, fill: '#a33' })); }
     cy += 6;
     out.push(`<line x1="${n2(X)}" y1="${n2(cy)}" x2="${n2(X + Wd)}" y2="${n2(cy)}" stroke="#111" stroke-width="0.5"/>`);
     cy += 4;
@@ -136,6 +159,7 @@ function titleBlock(prop, set, sheet, paper, opts) {
   const bottom = Y + Hd;
   const revs = set.revisions.slice(-5);
   let ry = bottom - 92 - revs.length * 9 - 14;
+  if (cy > ry) opts.problem?.('Title block notes overlap the revision history.');
   out.push(`<line x1="${n2(X)}" y1="${n2(ry)}" x2="${n2(X + Wd)}" y2="${n2(ry)}" stroke="#111" stroke-width="0.5"/>`);
   out.push(text(X + pad, ry + 10, 'REVISIONS', { size: 5.5, weight: 700, fill: '#666' }));
   ry += 12;
@@ -144,8 +168,10 @@ function titleBlock(prop, set, sheet, paper, opts) {
   const by = bottom - 92;
   out.push(`<line x1="${n2(X)}" y1="${n2(by)}" x2="${n2(X + Wd)}" y2="${n2(by)}" stroke="#111" stroke-width="1"/>`);
   out.push(text(X + pad, by + 12, 'SHEET TITLE', { size: 5.5, weight: 700, fill: '#666' }));
-  wrapText(sheet.title, 9, Wd - 2 * pad).slice(0, 2).forEach((l, i) => out.push(text(X + pad, by + 24 + i * 11, l, { size: 9, weight: 700 })));
-  out.push(text(X + pad, by + 56, 'DATE  ' + (opts.date || ''), { size: 6 }), text(X + pad, by + 66, 'REVISION  ' + (rev ? rev.n : '-'), { size: 6 }));
+  const title = wrapText(sheet.title, 9, Wd - 2 * pad);
+  if (title.length > 2 || title.some(line => textWidth(line, 9) > Wd - 2 * pad)) opts.problem?.('Shorten the sheet title to fit the title block.');
+  title.slice(0, 2).forEach((l, i) => out.push(text(X + pad, by + 24 + i * 11, l, { size: 9, weight: 700 })));
+  out.push(text(X + pad, by + 56, 'DATE  ' + (opts.date || ''), { size: 6 }), text(X + pad, by + 66, 'REVISION  ' + (opts.draft ? 'DRAFT' : rev ? rev.n : '-'), { size: 6 }));
   out.push(text(X + Wd - pad, by + 82, sheet.number, { size: 24, weight: 700, anchor: 'end' }));
   out.push(text(X + pad, by + 82, 'SHEET ' + (opts.index + 1) + ' OF ' + opts.count, { size: 6, fill: '#444' }));
   return out.join('');
@@ -190,19 +216,20 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
   parts.push(`<rect x="0" y="0" width="${n2(W)}" height="${n2(H)}" fill="#fff"/>`);
   parts.push(`<rect x="${n2(area.x * PT)}" y="${n2(area.y * PT)}" width="${n2((paper.w - 2 * MARGIN) * PT)}" height="${n2(area.h * PT)}" fill="none" stroke="#111" stroke-width="1.2"/>`);
   parts.push(titleBlock(prop, set, sheet, paper, opts));
-  const all = set.sheets.flatMap(s => s.viewports);
+  const links = opts.links || [], data = opts.data || ws.data;
   let overlay = '';
   for (const v of sheet.viewports) {
     const vw = v.w * PT, vh = v.h * PT;
     const img = images.get(v.id);
     const clip = 'vpclip-' + v.id;
     let body = '';
-    if (v.kind === 'schedule') body = scheduleSvg(prop, v);
-    else if (v.kind === 'text') body = textSvg(v);
+    const report = opts.problem && (message => opts.problem(message, v));
+    if (v.kind === 'schedule') body = scheduleSvg(prop, v, data, report);
+    else if (v.kind === 'text') body = textSvg(v, report);
     else {
       const href = img && safeImageHref(img.href);
       if (href) body += `<image href="${esc(href)}" x="0" y="0" width="${n2(vw)}" height="${n2(vh)}" preserveAspectRatio="${v.kind === 'image' ? 'xMidYMid meet' : 'none'}"/>`;
-      if (v.kind === 'plan') body += planVectorSvg(prop, v) + planMarksSvg(v, all.filter(o => o.kind === 'section'));
+      if (v.kind === 'plan') body += planVectorSvg(prop, v, data.settings) + planMarksSvg(v, planCallouts(set, v), links);
       const problem = viewportProblems(prop, v) || (img && img.error) || '';
       if (!img && opts.screen && v.kind !== 'plan') body += text(vw / 2, vh / 2, 'Rendering…', { size: 8, anchor: 'middle', fill: '#999' });
       if (problem) body += text(4, vh - 5, problem, { size: 6, fill: '#a33' });
@@ -218,6 +245,9 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
       (opts.adjustId !== v.id ? `<rect class="dc-vp-handle" data-handle="${esc(v.id)}" x="${n2(vw - 5)}" y="${n2(vh - 5)}" width="10" height="10" fill="#e8973a"/>` : '') + '</g>';
   }
   parts.push(overlay);
+  if (opts.screen) for (const l of links) {
+    parts.push(`<g data-callout="${esc(l.targetId)}" role="link" tabindex="0" aria-label="Open drawing ${esc(l.label)}"><title>Open drawing ${esc(l.label)}</title><rect x="${n2(l.x)}" y="${n2(l.y)}" width="${n2(l.w)}" height="${n2(l.h)}" fill="transparent" cursor="pointer"/></g>`);
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${n2(W)} ${n2(H)}" width="${n2(W)}" height="${n2(H)}">${parts.join('')}</svg>`;
 }
 
