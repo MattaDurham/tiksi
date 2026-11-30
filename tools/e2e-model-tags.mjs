@@ -298,6 +298,11 @@ try {
   const roofEye = page.locator('#side [data-tag="tag-roof"]');
   const roofCheck = page.locator('#view input[data-sel="proj-roof"]').first();
   const otherCheck = page.locator('#view input[data-sel="proj-other"]').first();
+  // The direct project-file import above replaced the property record. Reopen MODEL on that record.
+  await page.locator('#rail a[data-view="estimate"]').click();
+  await roofCheck.waitFor();
+  await page.locator('#rail a[data-view="model"]').click();
+  await page.locator('.v-objects [data-ol-tab="tags"]').click();
   await page.locator('.v-tag-links summary').click();
   await page.locator('[data-tag-program="tag-roof"]').selectOption('proj-roof');
   await page.locator('.v-view-tab').first().click();
