@@ -527,24 +527,32 @@ export function trimLayout(t, wall, openings, face = {}) {
   if (!style || !p || L < .01) return out;
   const e0 = fin(face.x0, 0), e1 = fin(face.x1, L);
   const atA = t.f0 <= 1e-3, atB = t.f1 >= 1 - 1e-3;
-  const x0 = atA ? e0 : Math.max(e0, t.f0 * L), x1 = atB ? e1 : Math.min(e1, t.f1 * L);
-  if (x1 - x0 < MIN_PIECE) return out;
+  const start = atA ? e0 : Math.max(e0, t.f0 * L), end = atB ? e1 : Math.min(e1, t.f1 * L);
+  const spans = (face.spans || [{ x0:e0, x1:e1 }]).map(s => ({
+    x0: Math.max(start, s.x0), x1: Math.min(end, s.x1),
+  })).filter(s => s.x1 - s.x0 >= MIN_PIECE);
+  if (!spans.length) return out;
+  const x0 = spans[0].x0, x1 = spans.at(-1).x1;
+  const breaks = spans.slice(1).map((span,i) => ({ x0:spans[i].x1, x1:span.x0, y0:0, y1:H }));
   const side = t.side === -1 ? -1 : 1;
   // Doors and windows break a field into stretches; radiators and devices do not (see the top).
-  const blocks = openingBlocks(wall, openings, L, H);
+  const blocks = [...openingBlocks(wall, openings, L, H), ...breaks];
   const stops = trimClearanceBlocks(wall, side, L, H).filter(d => d.x1 > x0 && d.x0 < x1);
   const devices = trimDeviceBlocks(wall, side, L, H).filter(d => d.x1 > x0 && d.x0 < x1);
   const W = p.W, T = p.T;
   const push = part => { if (out.parts.length < MAX_PARTS) out.parts.push(part); };
 
   out.start = x0; out.end = x1;
+  // Saved board offsets are measured from the authored section. An exposed
+  // edge can move without moving a board that was fitted by hand.
+  out.boardStart = start;
 
   if (style.kind === 'run' || style.kind === 'crown') {
     const crown = style.kind === 'crown' || isCrownProfile(p.profile);
     const yb = crown ? H - W : clamp(t.y, 0, Math.max(0, H - W)), yt = yb + W;
     const cuts = [...blocks, ...stops, ...devices].filter(b => b.y1 > yb + 1e-6 && b.y0 < yt - 1e-6);
     for (const piece of subtract(x0, x1, cuts, MIN_PIECE)) {
-      push({ kind: 'run', x0: piece.x0, x1: piece.x1, y: yb, W, T, profile: p.profile, crown, mitreA: piece.a && atA, mitreB: piece.b && atB });
+      push({ kind: 'run', x0: piece.x0, x1: piece.x1, y: yb, W, T, profile: p.profile, crown, mitreA: piece.a && atA && Math.abs(x0 - e0) < EPS, mitreB: piece.b && atB && Math.abs(x1 - e1) < EPS });
     }
     nameParts(out);
     applyBoardEdits(t, out);
@@ -606,7 +614,7 @@ const BOARD_KINDS = new Set(['board', 'run', 'frame']);
 function applyBoardEdits(t, out) {
   const edits = t.boards;
   if (!edits || typeof edits !== 'object') return;
-  const s = out.start || 0;
+  const s = out.boardStart ?? out.start ?? 0;
   const byRole = new Map();
   for (const part of out.parts) if (!byRole.has(partRole(part))) byRole.set(partRole(part), part);
   const parts = [];
@@ -657,7 +665,7 @@ export function boardBox(part) {
 export function placeBoard(t, lay, key, box) {
   const part = boardPart(lay, key);
   if (!part) return false;
-  const s = lay.start || 0, r = v => Math.round(v * 1e5) / 1e5;
+  const s = lay.boardStart ?? lay.start ?? 0, r = v => Math.round(v * 1e5) / 1e5;
   const rel = { x0: r(box.x0 - s), x1: r(box.x1 - s), y0: r(box.y0), y1: r(box.y1) };
   if (rel.x1 - rel.x0 < .003 || rel.y1 - rel.y0 < .003) return false;
   t.boards = t.boards || {};
@@ -677,7 +685,7 @@ export function removeBoard(t, key) {
 export function copyBoard(t, lay, key, box, id) {
   const part = boardPart(lay, key);
   if (!part) return null;
-  const s = lay.start || 0, r = v => Math.round(v * 1e5) / 1e5, nk = 'add:' + id;
+  const s = lay.boardStart ?? lay.start ?? 0, r = v => Math.round(v * 1e5) / 1e5, nk = 'add:' + id;
   t.boards = t.boards || {};
   t.boards[nk] = { add: true, role: partRole(part), kind: part.kind, dir: part.dir || null, profile: part.profile, T: part.T, W: part.W ?? null,
     crown: part.crown || undefined, x0: r(box.x0 - s), x1: r(box.x1 - s), y0: r(box.y0), y1: r(box.y1) };
@@ -776,7 +784,9 @@ function layField(t, style, p, x0, x1, H, blocks, out, push) {
       // or whose boxes would be too narrow to read as boxes, stays plain wall.
       // A stretch set to no boxes stays plain only for picture-frame boxes; panels always get one.
       const given = set != null && (frame || set) ? set : null;
-      const counts = [given != null ? given : fit(ix1 - ix0)];
+      const count = given != null ? given : fit(ix1 - ix0);
+      const maxPanels = Math.max(0, Math.floor((ix1 - ix0 - stile + EPS) / (stile + .03)));
+      const counts = [frame ? count : Math.min(count, maxPanels)];
       if (r.full) out.cols = Math.max(out.cols, counts[0]);
       let col = 0;
       [[ix0, ix1]].forEach(([a, b], k) => {
@@ -784,8 +794,12 @@ function layField(t, style, p, x0, x1, H, blocks, out, push) {
         if (frame && t.minBox && across.some(([p0, p1]) => p1 - p0 < t.minBox - 1e-9)) across = [];
         if (frame && !across.length) return;
         if (!frame) {
-          const xs = [a, ...across.slice(0, -1).map(([, q]) => q), b - stile];
-          for (const x of xs) push({ kind: 'board', dir: 'v', x0: x, x1: x + stile, y0: iy0, y1: iy1, T, profile: 'eased' });
+          if (!across.length) {
+            push({ kind: 'board', dir: 'v', x0:a, x1:b, y0:iy0, y1:iy1, T, profile:'eased' });
+          } else {
+            const xs = [a, ...across.slice(0, -1).map(([, q]) => q), b - stile];
+            for (const x of xs) push({ kind: 'board', dir: 'v', x0: x, x1: x + stile, y0: iy0, y1: iy1, T, profile: 'eased' });
+          }
         }
         across.forEach(([bx0, bx1]) => {
           const i = col++;

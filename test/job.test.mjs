@@ -156,7 +156,8 @@ test('the proposal carries the job\'s price and dates, and leaves unpriced lines
   assert.ok(html.includes(price), 'the price');
   assert.ok(html.includes('Synthetic Builders') && html.includes('A. Client'));
   assert.ok(html.includes(store.fmtDate(P.workday('2026-12-07', j.schedule.days - 1))), 'the last working day');
-  assert.ok(html.includes(store.fmtMoney(Math.round(Math.round(j.price.likely) * 0.25))), 'the deposit');
+  const cents = amount => Math.round(amount * 100) / 100;
+  assert.ok(html.includes(store.fmtMoney(cents(cents(j.price.likely) * 0.25))), 'the deposit on the contract amount');
   assert.ok(!/Base boards \(old package\)/.test(html), 'the covered item is not on it');
 });
 

@@ -1,6 +1,7 @@
 import { Vector2, ShapeUtils } from '../vendor/three.module.min.js';
 import { wallFrame, wallEnds } from './wall-joins.js';
-import { trimLayout, boardPieces, frameGaps } from './trims.js';
+import { boardPieces, frameGaps } from './trims.js';
+import { trimFaceContext, trimLayoutOnFace } from './trim-face.js';
 import { sectionOf, crownRelief } from './trim-profiles.js';
 
 // ---------- wall trim ----------
@@ -65,8 +66,8 @@ export function trimMeshParts(t, wall, view, openings) {
     const e = endsAt.get(key);
     return side > 0 ? [e.a.pos, e.b.pos] : [e.a.neg, e.b.neg];
   };
-  const [e0, e1] = faceEnds(0);
-  const lay = trimLayout(t, wall, openings, { L: f.L, H, x0: e0, x1: e1 });
+  const face = view.trimFace || trimFaceContext({ walls: walls.length ? walls : [wall], openings, trims:view.trims, heightOf:w => w.height || H });
+  const lay = trimLayoutOnFace(t,wall,openings,face);
   const z = d => side * (h + d);
   const main = { P: [], N: [], UV: [] }, backer = { P: [], N: [], UV: [] };
   const OUT = [0, 0, side];

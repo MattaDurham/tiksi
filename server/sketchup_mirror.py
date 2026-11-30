@@ -243,11 +243,27 @@ def paint(api, face, mat, outward=None):
     api.call('SUFaceSetFrontMaterial' if front else 'SUFaceSetBackMaterial', face, mat)
 
 
-def paint_wall(api, entities, th, faces, materials, length=None):
+def paint_wall(api, entities, th, faces, materials, length=None, core_ends=None):
     """Long faces use pos/neg; optional local x=0/x=L end finishes leave caps and reveals alone."""
     pos, neg, other = (materials.get(faces.get(k)) for k in ('pos', 'neg', 'other'))
     ends = {key: materials.get(faces[key]) for key in ('endA', 'endB') if faces.get(key)}
     half, tol = th / 2 * IN, 1e-3
+
+    def on_end(ring, index, default):
+        if not core_ends:
+            return all(abs(p[0] - default) < tol for p in ring)
+        if max(p[2] for p in ring) - min(p[2] for p in ring) < tol:
+            return False
+        points = [(x * IN, -z * IN) for x, z in core_ends[index]]
+        for (a, b), (c, d) in zip(points, points[1:]):
+            dx, dy = c - a, d - b
+            length = math.hypot(dx, dy)
+            if length > tol and all(abs(dx * (y - b) - dy * (x - a)) < length * tol and
+                                    -tol <= ((x - a) * dx + (y - b) * dy) / length <= length + tol
+                                    for x, y, _ in ring):
+                return True
+        return False
+
     for face in api.collection(entities, 'Faces'):
         ring = face_ring(api, face)
         ys = [p[1] for p in ring]
@@ -255,9 +271,9 @@ def paint_wall(api, entities, th, faces, materials, length=None):
             paint(api, face, pos, (0, -1, 0))
         elif all(abs(y - half) < tol for y in ys):
             paint(api, face, neg, (0, 1, 0))
-        elif length is not None and 'endA' in ends and all(abs(p[0]) < tol for p in ring):
+        elif length is not None and 'endA' in ends and on_end(ring, 0, 0):
             paint(api, face, ends['endA'])
-        elif length is not None and 'endB' in ends and all(abs(p[0] - length * IN) < tol for p in ring):
+        elif length is not None and 'endB' in ends and on_end(ring, 1, length * IN):
             paint(api, face, ends['endB'])
         else:
             paint(api, face, other)      # unoverridden ends, top and reveals: either side may show
@@ -346,6 +362,44 @@ def extrude_wall(loops, th):
                 j = (k + 1) % n
                 faces.append(([f[k], b[k], b[j], f[j]], []))
     return points, faces
+
+
+def extrude_wall_core(core):
+    """Convert the fitted wall's plan prisms to local SketchUp coordinates."""
+    points, faces = [], []
+    for prism in core:
+        footprint = prism['footprint']
+        if len(footprint) < 3 or prism['v1'] <= prism['v0']:
+            raise ValueError('Invalid wall core prism')
+        start, n = len(points), len(footprint)
+        for z in (prism['v0'], prism['v1']):
+            points.extend([x * IN, -y * IN, z * IN] for x, y in footprint)
+        bottom = list(range(start, start + n))
+        top = list(range(start + n, start + 2 * n))
+        faces.extend([(bottom[::-1], []), (top, [])])
+        for i, j in zip(range(n), [*range(1, n), 0]):
+            faces.append(([bottom[i], bottom[j], top[j], top[i]], []))
+    return points, faces
+
+
+def soften_wall_seams(api, entities):
+    """Hide coplanar subdivision edges while keeping opening and corner edges."""
+    count = C.c_size_t()
+    api.call('SUEntitiesGetNumEdges', entities, C.c_bool(False), C.byref(count))
+    edges = (Ref * count.value)()
+    if count.value:
+        api.call('SUEntitiesGetEdges', entities, C.c_bool(False), count, edges, C.byref(count))
+    for edge in edges[:count.value]:
+        api.call('SUEdgeGetNumFaces', edge, C.byref(count))
+        if count.value != 2:
+            continue
+        faces = (Ref * 2)()
+        api.call('SUEdgeGetFaces', edge, C.c_size_t(2), faces, C.byref(count))
+        a, b = Point(), Point()
+        api.call('SUFaceGetNormal', faces[0], C.byref(a))
+        api.call('SUFaceGetNormal', faces[1], C.byref(b))
+        if abs(a.x*b.x + a.y*b.y + a.z*b.z) > .999999:
+            api.call('SUEdgeSetSoft', edge, C.c_bool(True))
 
 
 # ---------- write ----------
@@ -791,12 +845,15 @@ def write_wall(api, entities, wall, layer, materials, tags=None):
     group = new_group(api, entities, wall.get('name') or 'Wall', frame(o, (d[0] / n, d[1] / n)))
     set_layer(api, group, layer)
     holes = [{'s0': h['s0'], 's1': h['s1'], 'v0': h['v0'], 'v1': h['v1']} for h in wall.get('holes', [])]
-    points, faces = extrude_wall(wall_loops(L, H, holes), th)
+    uses_core = 'core' in wall
+    points, faces = extrude_wall_core(wall['core']) if uses_core else extrude_wall(wall_loops(L, H, holes), th)
     inner = api.ref('SUGroupGetEntities', group)
     if faces:
         fill(api, inner, points, faces)
+        if uses_core:
+            soften_wall_seams(api, inner)
         if isinstance(wall.get('materials'), dict):
-            paint_wall(api, inner, th, wall['materials'], materials, length=L)
+            paint_wall(api, inner, th, wall['materials'], materials, length=L, core_ends=wall.get('coreEnds'))
     base = {'ax': r6(ax), 'ay': r6(ay), 'bx': r6(bx), 'by': r6(by), 'thickness': r6(th), 'height': r6(H), 'elevation': r6(elev)}
     for key in ('materialEndA', 'materialEndB'):
         if isinstance(wall.get(key), str) and wall[key]:
@@ -814,7 +871,9 @@ def write_wall(api, entities, wall, layer, materials, tags=None):
     write_trim_details(api, inner, wall, layer, materials, tags)
     data = {'kind': 'wall', 'id': wall['id'], 'level': wall['level'], 'base': base, 'tag': wall.get('tag') or '',
             'local': {'x0': 0, 'x1': r6(L * IN), 'y0': r6(-th / 2 * IN), 'y1': r6(th / 2 * IN), 'z0': 0, 'z1': r6(H * IN)}}
-    if wall.get('trims'):
+    if uses_core:
+        data['coreBounds'] = face_bounds(api, inner)
+    if wall.get('trims') and (not uses_core or faces):
         data['trimGuard'] = {'transform': group_transform(api, group), 'bounds': face_bounds(api, inner)}
         if data['trimGuard']['bounds'] is None:
             raise ValueError('A wall with generated trim needs wall faces for a safe native round trip')
@@ -1295,9 +1354,17 @@ def read_wall(api, group, data, warnings, material_cache=None):
     m = group_transform(api, group)
     inner = api.ref('SUGroupGetEntities', group)
     box = face_bounds(api, inner)
-    if not box:
+    if not box and ('coreBounds' not in data or data['coreBounds'] is not None):
         warnings.append('Wall ' + str(data.get('id')) + ' has no faces left; treated as deleted')
         return None
+    if 'coreBounds' in data:
+        # The core's joined ends need not reach its authored axis endpoints.
+        # Recover the authored dimensions, plus native edits to the local bounds.
+        local = data['local']
+        authored = [[local[axis + end] for axis in 'xyz'] for end in ('0', '1')]
+        saved = data['coreBounds']
+        box = authored if not saved or not box else [
+            [authored[i][j] + box[i][j] - saved[i][j] for j in range(3)] for i in range(2)]
     (x0, y0, z0), (x1, y1, z1) = box
     ym = (y0 + y1) / 2
     a, b = apply(m, [x0, ym, z0]), apply(m, [x1, ym, z0])

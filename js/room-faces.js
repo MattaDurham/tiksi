@@ -106,14 +106,14 @@ function groupsAlongWalls(parts) {
 function compass(dx, dy) { return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : (dy > 0 ? 'south' : 'north'); }
 
 // One level's faces. `heightOf(wall)` is the wall's height (defaults to wall.height or 2.44 m).
-export function roomFaces({ walls = [], rooms = [], openings = [], heightOf } = {}) {
+export function roomFaces({ walls = [], rooms = [], openings = [], heightOf, surfaces } = {}) {
   const H = w => (heightOf ? heightOf(w) : w.height) || 2.44;
   const byWall = new Map();
   for (const o of openings) {
     if (!byWall.has(o.wallId)) byWall.set(o.wallId, []);
     byWall.get(o.wallId).push(o);
   }
-  const parts = wallSurfaces(walls, byWall, H).flatMap(surface => {
+  const parts = (surfaces || wallSurfaces(walls, byWall, H)).flatMap(surface => {
     const { wall, f, edge, H: height, open, cells } = surface;
     const scale = edge.length / (edge.s1 - edge.s0);
     return splitByRoom(surface, rooms).map(({ s0, s1, front }) => {

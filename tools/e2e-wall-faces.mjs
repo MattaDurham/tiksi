@@ -81,7 +81,7 @@ try {
     return { x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height };
   }, p);
   const goTo = async id => {
-    await page.evaluate(id => document.querySelector(`[data-view-go="${id}"]`).click(), id);
+    await page.evaluate(id => document.querySelector(`[data-view-tab="${id}"]`).click(), id);
     await page.waitForTimeout(900); await idle();
   };
   const clickAt = async p => { const q = await screenOf(p); await page.mouse.click(q.x, q.y); };
