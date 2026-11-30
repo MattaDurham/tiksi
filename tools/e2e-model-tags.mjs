@@ -244,6 +244,7 @@ try {
     return v.id;
   });
   await page.locator('#rail a[data-view="documents"]').click({ noWaitAfter: true });
+  await page.getByRole('tab', { name: 'DRAWINGS AND FILES' }).click();
   await page.waitForFunction(id => !!document.querySelector(`.dc-paper svg g[data-vp-group="${id}"] image`), vpId, { timeout: 90000 });
   const docHidden = await redInView(page, vpId);
   assert.ok(docHidden >= 0 && docHidden < 50, 'the DOCUMENTS view leaves out the hidden roof (' + docHidden + ' red pixels)');
