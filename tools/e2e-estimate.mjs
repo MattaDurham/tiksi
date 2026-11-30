@@ -302,7 +302,7 @@ try {
   check(await page.locator('.doc-parts [data-part="sheets"].active').count() === 1, '#/sheets opens CUT SHEETS in DOCUMENTS');
 
   console.log('\n[documents] the summary, the trim package and the proposal');
-  await page.goto(url + '/#/documents?job=p-trim');
+  await page.locator('#rail [data-view="documents"]').click();
   await page.waitForSelector('.sm');
   const sum = await page.locator('.sm').textContent(), jd = await job();
   check(!/Discount/.test(sum) && /Tax \(/.test(sum) && sum.includes(jd.cents), `the summary gives each room, the tax and the estimate's total ${jd.cents}, and no discount line without a discount`);
