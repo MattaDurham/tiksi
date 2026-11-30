@@ -18,11 +18,12 @@
 // `models`, `compare`, `markers`, `xrayOpacity` or `uncertainty` has none of them, and going to it
 // leaves those as they are; one saved before Tiksi kept `hidden` hides nothing one by one.
 //
-// What shows is each view's own: while a view is the current tab in MODEL, every change to what
-// shows (tags, objects hidden one by one, cuts, x-ray, levels, models, markers) is kept in that
-// view as it is made (keepShowing). Its camera changes only with UPDATE TO WHAT SHOWS NOW.
+// The current tab keeps changes to its tags, object hiding, cuts, x-ray, levels, models and
+// markers (keepShowing). Project-linked tags and their model sources carry across views.
+// A saved camera changes only with UPDATE TO WHAT SHOWS NOW.
 
 import { OVERRIDE_UNTAGGED, parseKey, PHASES, phaseOverrideKey, phaseShown, setPhaseShown, tagById } from './tags.js';
+import { programForTag, programTagModels } from './program-tags.js';
 import { normalizeSections } from './section-planes.js';
 import { VFOV_MIN, VFOV_MAX, DEFAULT_VFOV } from './lens.js';
 
@@ -106,6 +107,7 @@ export function normalizeSavedViews(p) {
 export function tagState(prop) {
   const out = {};
   for (const t of prop.tags || []) {
+    if (programForTag(prop, t.id)) continue;
     out[t.id] = t.visible !== false;
     for (const ph of PHASES) out[phaseOverrideKey(t.id, ph)] = !(t.phases && t.phases[ph] === false);
   }
@@ -118,6 +120,7 @@ export function tagState(prop) {
 export function applySavedTags(prop, view) {
   let changed = 0;
   for (const t of prop.tags || []) {
+    if (programForTag(prop, t.id)) continue;
     if (typeof view.tags[t.id] !== 'boolean' || (t.visible !== false) === view.tags[t.id]) continue;
     t.visible = view.tags[t.id]; changed++;
   }
@@ -125,6 +128,7 @@ export function applySavedTags(prop, view) {
   if (typeof u === 'boolean' && (prop.tagUntaggedVisible !== false) !== u) { prop.tagUntaggedVisible = u; changed++; }
   // The halves: a view saved before existing/proposed leaves them as they are.
   for (const id of ['', ...(prop.tags || []).map(t => t.id)]) for (const ph of PHASES) {
+    if (programForTag(prop, id)) continue;
     const want = view.tags[phaseOverrideKey(id, ph)];
     if (typeof want !== 'boolean') continue;
     const now = id ? !(tagById(prop, id).phases && tagById(prop, id).phases[ph] === false) : phaseShown(prop, '', ph);
@@ -158,7 +162,10 @@ export function applySavedHidden(prop, view) {
 // Which imported models show, as a view stores them.
 export function modelState(prop) {
   const out = {};
-  for (const s of prop.scans || []) if (s && typeof s.id === 'string' && ID_RE.test(s.id)) out[s.id] = s.visible !== false;
+  const linked = programTagModels(prop);
+  for (const s of prop.scans || []) {
+    if (s && typeof s.id === 'string' && ID_RE.test(s.id) && !linked.has(s.id)) out[s.id] = s.visible !== false;
+  }
   return out;
 }
 

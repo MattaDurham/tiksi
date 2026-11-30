@@ -2,7 +2,7 @@
 // automatic tag of an imported model's meshes, and showing or hiding meshes by tag. Used by
 // MODEL (viewer3d.js), DOCUMENTS (sheet-render.js), the plan model (geometry.js) and exports.
 
-import { planKey, nodeKey, keyShown, tagIdOf, tagById, detectTag, tagForDetection, levelFor, PLAN_KINDS, phaseOfKey, phasedTagName, phaseShown } from './tags.js';
+import { planKey, nodeKey, keyShown, tagShown, tagIdOf, tagById, detectTag, tagForDetection, levelFor, PLAN_KINDS, phaseOfKey, phasedTagName, phaseShown } from './tags.js';
 import { scanLayer } from './view-layers.js';
 
 const PLAN = new Set(Object.keys(PLAN_KINDS).filter(k => k !== 'furniture'));
@@ -157,6 +157,6 @@ export function stampTags(prop, root, scanOf) {
     if (!key && scanOf) key = scanOf(o);
     if (!key) return;
     const t = tagById(prop, tagIdOf(prop, key));
-    if (t) { const ph = phaseOfKey(prop, key); o.userData.tiksiTag = phasedTagName(t.name, ph); o.userData.tiksiTagVisible = t.visible !== false && phaseShown(prop, t.id, ph); }
+    if (t) { const ph = phaseOfKey(prop, key); o.userData.tiksiTag = phasedTagName(t.name, ph); o.userData.tiksiTagVisible = tagShown(prop, t.id) && phaseShown(prop, t.id, ph); }
   });
 }

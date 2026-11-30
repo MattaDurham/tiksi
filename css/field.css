@@ -177,6 +177,7 @@ html.phone.fd-open .fd-panel { transform: none; visibility: visible; transition:
 .fd-switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--dim); transition: transform var(--dur) var(--ease), background var(--dur) var(--ease); }
 .fd-switch[aria-checked=true] i { background: var(--accent); border-color: var(--accent); }
 .fd-switch[aria-checked=true] i::after { transform: translateX(18px); background: var(--accent-ink); }
+.fd-switch[aria-checked=mixed] i::after { transform: translateX(9px); background: var(--accent); }
 .fd-switch:disabled { opacity: 0.4; }
 
 .fd-range { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; padding: 4px 0 12px; font-size: 14px; color: var(--dim); }

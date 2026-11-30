@@ -39,7 +39,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 
 import {
-  ws, activeProperty, defaultEnv, uid, touch, units, fmtLen, fmtArea, polyArea, countsAsFloor,
+  ws, activeProperty, defaultEnv, uid, touch, onChange, units, fmtLen, fmtArea, polyArea, countsAsFloor,
   escapeHtml, deleteFile, getFile, materialById, isoToday, propertyProjects,
   ensureLevels, wallsOn, roomsOn, wallHeightOf, levelOfWall, levelOfRoom, levelHeight, topOfLevels, openingsOn,
 } from './store.js';
@@ -93,6 +93,7 @@ import { objectPanelHtml, bindObjectPanel, multiPanelHtml, bindMultiPanel, planT
 import { ensureCanonTag, nameTag } from './tags.js';
 import { CANON, UNTAGGED, UNTAGGED_LABEL, tagById, tagIdOf, tagCounts, assignTag, addTag, renameTag, setTagColor, setTagShown, deleteTag, keysOnTag, planKey, forgetScanTags, tagShown, setHidden, hiddenKeys, showAllHidden, PHASES, PHASE_LABEL, phaseCounts, phaseShown, setPhaseShown, phaseOfKey, setPhase } from './tags.js';
 import { addSavedView, updateSavedView, renameSavedView, deleteSavedView, moveSavedView, applySavedTags, applySavedHidden, modelState, keepShowing } from './saved-views.js';
+import { programForTag, programTagModels, programTagSelection, setProgramGroup } from './program-tags.js';
 import { viewRenderingName } from './view-renderings.js';
 import { stampBytes, labelFor } from './rendering-stamp.js';
 import { onScreen, setOnScreen, onScreenChange, setMenuProvider, refreshPane } from './tiksi-menu.js';
@@ -5600,6 +5601,12 @@ function applyTagVisibility() {
 function tagsChanged() { applyTagVisibility(); refreshPane(); renderInspector(); touch(); keepSoon(); }
 function toggleTag(id) {
   if (id && !tagById(prop, id)) return;
+  const program = programForTag(prop, id);
+  if (program) {
+    setProgramGroup(propertyProjects(), program.id, !program.checked);
+    touch();
+    return;
+  }
   setTagShown(prop, id, !tagShown(prop, id));
   tagsChanged();
 }
@@ -6361,17 +6368,40 @@ function bindTagPick(root) {
   };
 }
 // TAGS, with nothing selected: rename, recolour, show or hide, add and delete tags.
+let tagLinksOpen = false;
+function tagToggleTitle(id, name, shown) {
+  const program = programForTag(prop, id);
+  return program
+    ? (program.checked ? 'Exclude ' : 'Include ') + name + ' in Estimate and Schedule'
+    : (shown ? 'Hide ' : 'Show ') + name;
+}
+
 function tagManagerHtml() {
   const counts = tagCounts(prop), halves = phaseCounts(prop);
-  const row = t => `<div class="v-tag-row" data-tag-row="${escapeHtml(t.id)}">
-      <button class="v-tag-eye ${t.visible !== false ? 'on' : ''}" data-tag-eye="${escapeHtml(t.id)}" aria-pressed="${t.visible !== false}" title="${t.visible !== false ? 'Hide' : 'Show'} ${escapeHtml(t.name)}">${icon(t.visible !== false ? 'eye' : 'eye-off')}</button>
+  const row = t => {
+    const program = programForTag(prop, t.id), on = tagShown(prop, t.id);
+    const pressed = program && on && !program.checked ? 'mixed' : on;
+    return `<div class="v-tag-row" data-tag-row="${escapeHtml(t.id)}">
+      <button class="v-tag-eye ${on ? 'on' : ''}" data-tag-eye="${escapeHtml(t.id)}" aria-pressed="${pressed}" title="${escapeHtml(tagToggleTitle(t.id, t.name, on))}">${icon(on ? 'eye' : 'eye-off')}</button>
       <input type="color" data-tag-color="${escapeHtml(t.id)}" value="${escapeHtml(t.color)}" title="Colour">
       <input type="text" data-tag-name="${escapeHtml(t.id)}" value="${escapeHtml(t.name)}" aria-label="Tag name" maxlength="80">
       <span class="v-tag-n" title="Objects on this tag">${counts.get(t.id) || 0}</span>
-      <span class="v-tag-phases">${PHASES.map(ph => { const on = phaseShown(prop, t.id, ph), n = (halves.get(t.id) || {})[ph] || 0;
+      <span class="v-tag-phases">${program ? '' : PHASES.map(ph => { const on = phaseShown(prop, t.id, ph), n = (halves.get(t.id) || {})[ph] || 0;
         return `<button class="v-tag-phase ${on ? 'on' : ''}" data-tag-phase="${escapeHtml(t.id)}" data-ph="${ph}" aria-pressed="${on}" title="${on ? 'Hide' : 'Show'} ${PHASE_LABEL[ph].toLowerCase()} ${escapeHtml(t.name)} (${n})">${ph.toUpperCase()}</button>`; }).join('')}</span>
       <button class="v-tag-del" data-tag-del="${escapeHtml(t.id)}" title="Delete ${escapeHtml(t.name)}; its objects move to Untagged">${icon('close')}</button>
     </div>`;
+  };
+  const projects = propertyProjects().filter(p => p.propertyId === prop.id && !p.parentId);
+  const links = projects.length ? `<details class="v-tag-links" ${tagLinksOpen ? 'open' : ''}>
+    <summary>Link tags to projects</summary>
+    <p class="empty">Linked tags follow Estimate and Schedule in every saved view. Their switches also include or exclude the project.</p>
+    ${prop.tags.map(t => {
+      const linked = programForTag(prop, t.id)?.id;
+      return `<label>${escapeHtml(t.name)}<select data-tag-program="${escapeHtml(t.id)}" aria-label="Project linked to ${escapeHtml(t.name)}">
+        <option value="">None</option>${projects.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === linked ? 'selected' : ''}>${escapeHtml(p.name || 'Project')}</option>`).join('')}
+      </select></label>`;
+    }).join('')}
+  </details>` : '';
   const un = prop.tagUntaggedVisible !== false;
   return `<h3>TAGS</h3>
     ${prop.tags.map(row).join('')}
@@ -6382,11 +6412,24 @@ function tagManagerHtml() {
     </div>
     <div class="v-tag-row v-tag-all">${PHASES.map(ph => { const on = phaseShown(prop, '', ph);
       return `<button class="v-tag-phase wide ${on ? 'on' : ''}" data-tag-phase="" data-ph="${ph}" aria-pressed="${on}" title="${on ? 'Hide' : 'Show'} everything ${PHASE_LABEL[ph].toLowerCase()}, on every tag">${on ? 'Showing' : 'Hiding'} all ${PHASE_LABEL[ph].toLowerCase()}</button>`; }).join('')}</div>
+    ${links}
     <div class="v-tag-add"><input type="text" data-tag-new placeholder="New tag name" maxlength="80"><button class="btn" data-tag-add>ADD TAG</button></div>
     <div class="empty" style="margin:0 0 10px">Every wall, floor, ceiling, opening, fixture and part of an imported model sits on a tag, and is existing (E) or proposed (P): proposed when it belongs to a project, unless you set it yourself. E and P show or hide each half of a tag. Click an object to see or change its tag; Shift-click to move several at once. In SketchUp each tag is two: "Walls_e" in the Existing folder and "Walls_p" in Proposed.</div>
     <div class="tool-sep"></div>`;
 }
 function bindTagManager(root) {
+  const links = root.querySelector('.v-tag-links');
+  if (links) links.ontoggle = () => { if (links.isConnected) tagLinksOpen = links.open; };
+  root.querySelectorAll('[data-tag-program]').forEach(select => select.onchange = () => {
+    const id = select.dataset.tagProgram;
+    if (select.value) prop.programTags = { ...prop.programTags, [id]: select.value };
+    else if (prop.programTags) {
+      delete prop.programTags[id];
+      if (!Object.keys(prop.programTags).length) delete prop.programTags;
+    }
+    tagLinksOpen = true;
+    touch();
+  });
   root.querySelectorAll('[data-tag-eye]').forEach(b => b.onclick = () => toggleTag(b.dataset.tagEye));
   root.querySelectorAll('[data-tag-phase]').forEach(b => b.onclick = () => togglePhase(b.dataset.tagPhase, b.dataset.ph));
   root.querySelectorAll('[data-tag-color]').forEach(i => i.onchange = () => { if (setTagColor(prop, i.dataset.tagColor, i.value)) { refreshPane(); touch(); } });
@@ -6786,7 +6829,7 @@ function keepInView() {
   if (keepShowing(prop, activeViewId, viewState())) touch();
 }
 function keepSoon() { if (clientMode || !activeViewId) return; clearTimeout(keepTimer); keepTimer = setTimeout(keepInView, 400); }
-let offScreen = null, offMenu = null;
+let offScreen = null, offMenu = null, offProgramTags = null;
 function viewState() {
   return {
     camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, parallel },
@@ -6844,8 +6887,10 @@ function putViewOnScreen(v, ms) {
   const c = prop.designComparison;
   if (v.compare && c && (c.view === 'before' ? 'before' : 'after') !== v.compare) { compareDesignView(v.compare); moved = true; }
   if (v.models) {
+    const linkedModels = programTagModels(prop);
     let shown = false;
     for (const sc of prop.scans) {
+      if (linkedModels.has(sc.id)) continue;
       const on = v.models[sc.id];
       if (typeof on !== 'boolean' || (sc.visible !== false) === on) continue;
       sc.visible = on; applyScanTransform(sc, scanObjs[sc.id]); shown = true;
@@ -7054,7 +7099,12 @@ function menuGroups() {
     const on = phaseShown(prop, id, ph), n = (halves.get(id || UNTAGGED) || {})[ph] || 0;
     return { label: ph.toUpperCase(), on, title: (on ? 'Hide ' : 'Show ') + PHASE_LABEL[ph].toLowerCase() + ' ' + (id ? name : 'objects') + ' (' + n + ')', run: () => togglePhase(id, ph) };
   });
-  const tagItem = (id, name, color, shown) => ({ label: name, icon: shown ? 'eye' : 'eye-off', dot: color, key: String(counts.get(id) || 0), active: shown, pressed: shown, data: { tag: id }, title: (shown ? 'Hide ' : 'Show ') + name, run: () => toggleTag(id), chips: id ? phaseChips(id, name) : null });
+  const tagItem = (id, name, color, shown) => {
+    const program = programForTag(prop, id);
+    return { label: name, icon: shown ? 'eye' : 'eye-off', dot: color, key: String(counts.get(id) || 0),
+      active: shown, pressed: program && shown && !program.checked ? 'mixed' : shown, data: { tag: id },
+      title: tagToggleTitle(id, name, shown), run: () => toggleTag(id), chips: id && !program ? phaseChips(id, name) : null };
+  };
   const phaseItem = ph => { const on = phaseShown(prop, '', ph); return { label: 'All ' + PHASE_LABEL[ph].toLowerCase(), icon: on ? 'eye' : 'eye-off', active: on, pressed: on, data: { phase: ph },
     title: (on ? 'Hide ' : 'Show ') + 'everything ' + PHASE_LABEL[ph].toLowerCase() + ', on every tag', run: () => togglePhase('', ph) }; };
   const scanBadge = sc => scanObjs[sc.id] ? (sc.kind || '').toUpperCase().slice(0, 5) : ({ missing: 'GONE', failed: 'ERR', hidden: 'OFF', 'too-large': 'BIG' }[scanState[sc.id]] || '...');
@@ -7119,7 +7169,7 @@ function menuGroups() {
     ] },
     { title: 'Tags', items: [
       ...PHASES.map(phaseItem),
-      ...prop.tags.map(t => tagItem(t.id, t.name, t.color, t.visible !== false)),
+      ...prop.tags.map(t => tagItem(t.id, t.name, t.color, tagShown(prop, t.id))),
       ...((counts.get(UNTAGGED) || prop.tagUntaggedVisible === false) ? [tagItem(UNTAGGED, UNTAGGED_LABEL, 'transparent', prop.tagUntaggedVisible !== false)] : []),
     ] },
     { title: 'Levels', items: prop.levels.map(l => ({ label: l.name, icon: hidden.has(l.id) ? 'eye-off' : 'layers', key: fmtLen(l.elevation, { short: true }), active: !hidden.has(l.id), pressed: !hidden.has(l.id), data: { level: l.id }, title: (hidden.has(l.id) ? 'Show ' : 'Hide ') + l.name + ' (floor at ' + fmtLen(l.elevation) + ')', run: () => toggleLevel(l.id) })) },
@@ -7478,6 +7528,16 @@ function openModel(root) {
   applyScreen();
   offScreen = onScreenChange(() => { applyScreen(); refreshPane(); renderObjects(); });
   offMenu = besideMode ? null : setMenuProvider(menuGroups);
+  if (!clientMode) {
+    let current = programTagSelection(prop);
+    offProgramTags = onChange(() => {
+      const next = programTagSelection(prop);
+      if (next === current || !scene || activeProperty() !== prop) return;
+      current = next;
+      applyTagVisibility();
+      renderInspector();
+    });
+  }
   setHint('');
 
   const c = renderer.domElement;
@@ -7770,6 +7830,7 @@ export function unmount() {
   if (besideMode) { document.removeEventListener('pointerdown', notePress, true); besideMode = false; keysHere = true; }
   if (offScreen) { offScreen(); offScreen = null; }
   if (offMenu) { offMenu(); offMenu = null; }
+  if (offProgramTags) { offProgramTags(); offProgramTags = null; }
   if (exportDialog) exportDialog.close();
   if (renderer) renderer.setAnimationLoop(null);
   mountId++;
@@ -7900,7 +7961,12 @@ export function fieldState() {
     // The quality this device draws at (a touch device's own choice; otherwise the property's).
     quality: QUALITY_NAMES.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1), on: quality() === id })),
     // One switch per tag that holds something; Untagged only when objects sit on no tag.
-    tags: [...prop.tags.map(t => ({ id: t.id, label: t.name, color: t.color, on: t.visible !== false })),
+    tags: [...prop.tags.map(t => {
+      const program = programForTag(prop, t.id);
+      const on = tagShown(prop, t.id);
+      return { id: t.id, label: t.name, color: t.color, on,
+        linked: !!program, partial: !!program && on && !program.checked, title: tagToggleTitle(t.id, t.name, on) };
+    }),
       { id: UNTAGGED, label: UNTAGGED_LABEL, on: tagShown(prop, UNTAGGED) }].filter(t => (counts.get(t.id) || 0) > 0),
   };
 }

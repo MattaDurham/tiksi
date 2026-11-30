@@ -27,6 +27,8 @@
 // tag is written twice, "<name>_e" and "<name>_p", in the tag folders Existing and Proposed.
 // A view's overrides take 'tagId:e' / 'tagId:p' and '_phase:e' / '_phase:p' as well.
 
+import { programForTag } from './program-tags.js';
+
 export const UNTAGGED = '';
 export const UNTAGGED_LABEL = 'Untagged';
 export const OVERRIDE_UNTAGGED = '_untagged';   // a viewport's override key for Untagged
@@ -120,6 +122,14 @@ export function normalizeTags(p) {
     list.push(tag);
   }
   p.tags = list;
+  if (p.programTags !== undefined) {
+    const links = Object.fromEntries(list.flatMap(t => {
+      const id = isObj(p.programTags) && Object.hasOwn(p.programTags, t.id) ? p.programTags[t.id] : null;
+      return typeof id === 'string' && ID_RE.test(id) ? [[t.id, id]] : [];
+    }));
+    if (Object.keys(links).length) p.programTags = links;
+    else delete p.programTags;
+  }
   if (fresh) {
     for (const k of PLAN_SEED) ensureCanonTag(p, k);
     const furn = tagById(p, CANON.furniture.id);
@@ -220,6 +230,8 @@ export function tagIdOf(prop, key) {
 // Whether an object shows. `overrides` is a viewport's own visibility: { tagId | '_untagged': bool }.
 export function tagShown(prop, tagId, overrides) {
   const id = tagId || UNTAGGED;
+  const program = programForTag(prop, id);
+  if (program) return program.shown;
   const ok = id || OVERRIDE_UNTAGGED;
   if (overrides && typeof overrides[ok] === 'boolean') return overrides[ok];
   if (!id) return prop.tagUntaggedVisible !== false;
@@ -229,7 +241,14 @@ export function tagShown(prop, tagId, overrides) {
 // An object shows when it is not hidden itself, its tag shows and its half of the tag shows.
 export function keyShown(prop, key, overrides) {
   const tagId = tagIdOf(prop, key);
-  return !isHidden(prop, key) && tagShown(prop, tagId, overrides) && phaseShown(prop, tagId, phaseOfKey(prop, key), overrides);
+  if (isHidden(prop, key)) return false;
+  const program = programForTag(prop, tagId);
+  if (program) {
+    if (!program.shown) return false;
+    const rec = program.rooms.size && parseKey(key);
+    return !rec || program.rooms.get(phaseRecord(prop, rec)?.projectId) !== false;
+  }
+  return tagShown(prop, tagId, overrides) && phaseShown(prop, tagId, phaseOfKey(prop, key), overrides);
 }
 
 // ---------- existing and proposed ----------
@@ -263,6 +282,8 @@ export function setPhase(prop, keys, phase) {
 }
 // Whether one half of a tag shows: the whole model's half, then the tag's own half.
 export function phaseShown(prop, tagId, phase, overrides) {
+  // A linked design follows the program even in a camera with an existing/proposed filter.
+  if (programForTag(prop, tagId)) return true;
   const ph = phase === 'p' ? 'p' : 'e';
   const all = overrides && overrides[phaseOverrideKey('', ph)];
   if (typeof all === 'boolean' ? !all : (prop.phaseShown && prop.phaseShown[ph] === false)) return false;
@@ -274,6 +295,7 @@ export function phaseShown(prop, tagId, phase, overrides) {
 }
 // Show or hide one half of a tag (tagId), or of the whole model (tagId '').
 export function setPhaseShown(prop, tagId, phase, on) {
+  if (programForTag(prop, tagId)) return false;
   const ph = phase === 'p' ? 'p' : 'e';
   const holder = tagId ? tagById(prop, tagId) : prop;
   if (!holder) return false;
@@ -338,6 +360,7 @@ export function setTagColor(prop, id, color) {
   return true;
 }
 export function setTagShown(prop, id, on) {
+  if (programForTag(prop, id)) return false;
   if (!id) { prop.tagUntaggedVisible = !!on; return true; }
   const t = tagById(prop, id);
   if (!t) return false;
@@ -349,6 +372,10 @@ export function deleteTag(prop, id, moveTo = UNTAGGED) {
   if (!tagById(prop, id) || moveTo === id) return false;
   if (moveTo && !tagById(prop, moveTo)) moveTo = UNTAGGED;
   prop.tags = prop.tags.filter(t => t.id !== id);
+  if (prop.programTags && Object.hasOwn(prop.programTags, id)) {
+    delete prop.programTags[id];
+    if (!Object.keys(prop.programTags).length) delete prop.programTags;
+  }
   for (const k of Object.keys(prop.tagOf || {})) if (prop.tagOf[k] === id) prop.tagOf[k] = moveTo;
   for (const k of Object.keys(prop.tagDefaults || {})) if (prop.tagDefaults[k] === id) prop.tagDefaults[k] = moveTo;
   return true;

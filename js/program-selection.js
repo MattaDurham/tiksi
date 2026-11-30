@@ -1,5 +1,6 @@
 // ESTIMATE and SCHEDULE edit the same persisted project selection.
 import { escapeHtml as esc, propertyProjects, touch } from './store.js';
+import { programGroup, setProgramGroup } from './program-tags.js';
 
 const key = 'data-sel';
 
@@ -10,12 +11,12 @@ export function selectionBox(project) {
 export function bindSelection(root, redraw) {
   const projects = propertyProjects();
   for (const box of root.querySelectorAll(`[${key}]`)) {
-    const group = projects.filter(p => p.id === box.dataset.sel || p.parentId === box.dataset.sel);
+    const group = programGroup(projects, box.dataset.sel);
     const on = group.filter(p => p.selected).length;
     box.checked = !!on && on === group.length;
     box.indeterminate = on > 0 && on < group.length;
     box.onchange = () => {
-      for (const p of group) p.selected = box.checked;
+      setProgramGroup(projects, box.dataset.sel, box.checked);
       touch();
       redraw();
       const boxes = root.querySelectorAll(`[${key}="${CSS.escape(box.dataset.sel)}"]`);
