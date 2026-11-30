@@ -30,7 +30,8 @@
 
 import { wallEnds } from './wall-joins.js';
 import { roomFaces } from './room-faces.js';
-import { trimLayout, trimStyle, trimProduct } from './trims.js';
+import { trimStyle, trimProduct } from './trims.js';
+import { trimFaceContext, trimLayoutOnFace } from './trim-face.js';
 import { groupOf, topProjectId } from './project-pieces.js';
 
 export const TRIM_SCOPES = ['selected', 'group', 'room', 'project'];
@@ -116,7 +117,7 @@ export function setDesignParam(t, key, v) {
 export function trimDesign(env) {
   const prop = env.prop, projects = env.projects || [];
   const walls = new Map((prop.walls || []).map(w => [w.id, w]));
-  const facesBy = new Map(), infoBy = new Map();
+  const facesBy = new Map(), infoBy = new Map(), trimFaces = new Map();
   const facesOn = lvl => {
     if (!facesBy.has(lvl)) facesBy.set(lvl, roomFaces({ walls: env.wallsOn(lvl), rooms: env.roomsOn(lvl), openings: env.openingsOn(lvl), heightOf: env.heightOf }));
     return facesBy.get(lvl);
@@ -134,7 +135,7 @@ export function trimDesign(env) {
     if (wall) {
       const level = env.levelOf(wall), L = Math.hypot(wall.bx - wall.ax, wall.by - wall.ay), H = env.heightOf(wall);
       const e = wallEnds(wall, env.wallsOn(level), 0);
-      const x0 = t.side > 0 ? e.a.pos : e.a.neg, x1 = t.side > 0 ? e.b.pos : e.b.neg;
+      const side = t.side > 0 ? 'pos' : 'neg';
       // The face with most of the section on it.
       const a = t.f0 * L, b = t.f1 * L;
       let face = null, best = 0;
@@ -144,6 +145,9 @@ export function trimDesign(env) {
         if (over > best) { best = over; face = f; }
       }
       const room = face && face.roomId ? env.roomsOn(level).find(r => r.id === face.roomId) : null;
+      const exposed = face?.parts.filter(p => p.wallId === wall.id && p.side === t.side) || [];
+      const x0 = exposed.length ? Math.min(...exposed.map(p => p.s0)) : e.a[side];
+      const x1 = exposed.length ? Math.max(...exposed.map(p => p.s1)) : e.b[side];
       out = { wall, level, L, H, x0, x1, face, roomId: room ? room.id : null,
         roomKey: level + '|' + (face ? face.roomId || face.kind : 'none'),
         roomName: room ? room.name || 'Room' : face && face.kind === 'outside' ? 'Outside' : 'No room' };
@@ -155,7 +159,11 @@ export function trimDesign(env) {
   function layout(t) {
     const i = info(t);
     if (!i) return { parts: [], rects: [], boxes: [], cols: 0, L: 0, H: 0 };
-    return trimLayout(t, i.wall, env.openingsOn(i.level), { H: i.H, x0: i.x0, x1: i.x1 });
+    const openings = env.openingsOn(i.level);
+    if (!trimFaces.has(i.level)) trimFaces.set(i.level, trimFaceContext({
+      walls:env.wallsOn(i.level), openings, trims:prop.trims, heightOf:env.heightOf,
+    }));
+    return trimLayoutOnFace(t,i.wall,openings,trimFaces.get(i.level));
   }
 
   const edges = t => {

@@ -25,6 +25,9 @@ import { cutPrism } from './section-planes.js';
 import { thresholdFloors as derivedThresholdFloors } from './threshold-floors.js';
 import { wallFrame, wallEnds, wallFaceSpan, wallSliceFootprint } from './wall-joins.js';
 import { roomFaces } from './room-faces.js';
+import { wallVolumeInputs, wallCores, wallCoreCaps } from './wall-core.js';
+import { wallSurfaces, wallReveals } from './wall-surfaces.js';
+import { exposedWallSpans, trimFaceContext } from './trim-face.js';
 import { faceRegions, wallPartFinish } from './wall-regions.js';
 import { trimMeshParts } from './trim-mesh.js';
 
@@ -169,7 +172,7 @@ function leafMaterials() {
 // so a wall can hand its room-facing side to a different material: FACE_POS is the long
 // +z face, FACE_NEG the long -z face, FACE_OTHER the ends, top and bottom.
 export const FACE_POS = 1, FACE_NEG = 2, FACE_OTHER = 4, FACE_ALL = 7;
-const FACE_END_A = 8, FACE_END_B = 16;
+const FACE_END_A = 8, FACE_END_B = 16, FACE_TOP = 32, FACE_BOTTOM = 64;
 export function metricPrism(footprint, y0, y1, faces, edgeKinds) {
   if (faces == null) faces = FACE_ALL;
   const P = [], N = [], UV = [], I = [];
@@ -193,14 +196,17 @@ export function metricPrism(footprint, y0, y1, faces, edgeKinds) {
     quad([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [-dz / len, 0, dx / len],
       [[ua, y0], [ub, y0], [ub, y1], [ua, y1]]);
   }
-  if (faces & FACE_OTHER) {
+  if (faces & (FACE_OTHER | FACE_TOP | FACE_BOTTOM)) {
     // Top and bottom: fans over the convex footprint, the top facing +y.
     const tri = (order, y, ny) => {
       for (const j of order) { const [x, z] = footprint[j]; P.push(x, y, z); N.push(0, ny, 0); UV.push(x, z); }
       I.push(base, base + 1, base + 2);
       base += 3;
     };
-    for (let i = 1; i + 1 < n; i++) { tri([0, i, i + 1], y1, 1); tri([0, i + 1, i], y0, -1); }
+    for (let i = 1; i + 1 < n; i++) {
+      if (faces & (FACE_OTHER | FACE_TOP)) tri([0, i, i + 1], y1, 1);
+      if (faces & (FACE_OTHER | FACE_BOTTOM)) tri([0, i + 1, i], y0, -1);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
@@ -523,6 +529,17 @@ export function buildWallGroup(wall, openings, property, ctx) {
   if (!parts && faceIds.endA) bucket(matOf(faceIds.endA), FACE_END_A);
   if (!parts && faceIds.endB) bucket(matOf(faceIds.endB), FACE_END_B);
 
+  const shell = ctx.shell;
+  if (shell) {
+    const capGeos = buckets[0].geos;
+    for (const { y, top, footprint } of shell.caps.get(wall.id) || [])
+      capGeos.push(metricPrism(footprint, y, y, top ? FACE_TOP : FACE_BOTTOM, footprint.map(() => 0)));
+    for (const reveal of shell.reveals.get(wall.id) || []) {
+      const { x, s0, s1, reverse } = reveal;
+      capGeos.push(faceQuad(reveal, { reverse:!reverse, scale:1, edge:{ start:[x,s0], end:[x,s1], s0, s1 } }, h));
+    }
+  }
+
   const baseGeos = [];
   const baseEnds = new Map();
   const endsAtDepth = depth => {
@@ -540,7 +557,7 @@ export function buildWallGroup(wall, openings, property, ctx) {
       if ((x + nextX) / 2 < L / 2) return faceIds.endA ? FACE_END_A : FACE_OTHER;
       return faceIds.endB ? FACE_END_B : FACE_OTHER;
     });
-    for (const b of buckets) b.geos.push(metricPrism(fp, s.v0, s.v1, b.mask, edgeKinds));
+    if (!shell) for (const b of buckets) b.geos.push(metricPrism(fp, s.v0, s.v1, b.mask, edgeKinds));
     if (s.v0 < 0.001) {
       // Preserve recorded baseboards without inventing trim on unspecified faces.
       // This is the same explicit-record gate used by the native mirror. New editable
@@ -554,27 +571,33 @@ export function buildWallGroup(wall, openings, property, ctx) {
         detail.height = Math.min(detail.height, s.v1);
         detail.radius = Math.min(detail.radius, detail.height);
         if (!detail.height || !detail.depth) continue;
-        const [i0, i1] = wallFaceSpan(s, L, ends, sgn), zi = sgn * h;
-        if (i1 - i0 < 1e-6) continue;
-        const footprint = depth => {
-          const [o0, o1] = wallFaceSpan(s, L, endsAtDepth(depth), sgn), zo = sgn * (h + depth);
-          return sgn > 0 ? [[o0, zo], [o1, zo], [i1, zi], [i0, zi]] : [[i0, zi], [i1, zi], [o1, zo], [o0, zo]];
-        };
-        if (detail.profile === 'rectangular') baseGeos.push(metricPrism(footprint(detail.depth), 0, detail.height));
-        else {
-          const { height, depth, radius } = detail;
-          baseGeos.push(metricPrism(footprint(depth), 0, height - radius));
-          for (let band = 0; band < 4; band++) {
-            const a = band * Math.PI / 8, b = (band + 1) * Math.PI / 8;
-            const low = footprint(depth - radius + radius * Math.cos(a)), high = footprint(depth - radius + radius * Math.cos(b));
-            const y0 = height - radius + radius * Math.sin(a), y1 = height - radius + radius * Math.sin(b);
-            const geo = metricPrism(low, y0, y1), pos = geo.getAttribute('position');
-            // Loft matching footprints so the outside top edge rounds back toward the wall.
-            for (let v = 0; v < pos.count; v++) if (Math.abs(pos.getY(v) - y1) < 1e-6) {
-              const k = low.findIndex(([x, z]) => pos.getX(v) === Math.fround(x) && pos.getZ(v) === Math.fround(z));
-              if (k >= 0) pos.setXYZ(v, high[k][0], y1, high[k][1]);
+        const [start, end] = wallFaceSpan(s, L, ends, sgn), zi = sgn * h;
+        const rows = shell?.surfaces.get(wall.id);
+        const spans = rows ? exposedWallSpans(rows.filter(r => r.edge.side === sgn),0,detail.height) : [{ x0:start, x1:end }];
+        for (const span of spans) {
+          const i0 = Math.max(start,span.x0), i1 = Math.min(end,span.x1);
+          if (i1 - i0 < 1e-6) continue;
+          const footprint = depth => {
+            const [a, b] = wallFaceSpan(s, L, endsAtDepth(depth), sgn), zo = sgn * (h + depth);
+            const o0 = Math.abs(i0 - start) < 1e-6 ? a : i0, o1 = Math.abs(i1 - end) < 1e-6 ? b : i1;
+            return sgn > 0 ? [[o0, zo], [o1, zo], [i1, zi], [i0, zi]] : [[i0, zi], [i1, zi], [o1, zo], [o0, zo]];
+          };
+          if (detail.profile === 'rectangular') baseGeos.push(metricPrism(footprint(detail.depth), 0, detail.height));
+          else {
+            const { height, depth, radius } = detail;
+            baseGeos.push(metricPrism(footprint(depth), 0, height - radius));
+            for (let band = 0; band < 4; band++) {
+              const a = band * Math.PI / 8, b = (band + 1) * Math.PI / 8;
+              const low = footprint(depth - radius + radius * Math.cos(a)), high = footprint(depth - radius + radius * Math.cos(b));
+              const y0 = height - radius + radius * Math.sin(a), y1 = height - radius + radius * Math.sin(b);
+              const geo = metricPrism(low, y0, y1), pos = geo.getAttribute('position');
+              // Loft matching footprints so the outside top edge rounds back toward the wall.
+              for (let v = 0; v < pos.count; v++) if (Math.abs(pos.getY(v) - y1) < 1e-6) {
+                const k = low.findIndex(([x, z]) => pos.getX(v) === Math.fround(x) && pos.getZ(v) === Math.fround(z));
+                if (k >= 0) pos.setXYZ(v, high[k][0], y1, high[k][1]);
+              }
+              geo.computeVertexNormals(); baseGeos.push(geo);
             }
-            geo.computeVertexNormals(); baseGeos.push(geo);
           }
         }
       }
@@ -789,7 +812,14 @@ export function buildPropertyGroup(property, opts) {
       if (floor) { floor.userData.threshold = patch.openingId; lg.add(floor); }
     }
     // Room faces (room-faces.js): one group per face, holding the wall sides it is made of.
-    const faces = roomFaces({ walls: view.walls, rooms: view.rooms, openings, heightOf: w => w.height || H });
+    const heightOf = w => w.height || H, byWall = openingsByWall(openings);
+    const inputs = wallVolumeInputs(view.walls, byWall, heightOf);
+    const surfaces = wallSurfaces(view.walls, byWall, heightOf, inputs);
+    const cores = wallCores(inputs);
+    const surfaceRows = new Map(view.walls.map(w => [w.id, []]));
+    for (const row of surfaces) surfaceRows.get(row.wall.id).push(row);
+    const shell = { caps:wallCoreCaps(cores,inputs), reveals:wallReveals(inputs), surfaces:surfaceRows };
+    const faces = roomFaces({ ...view, openings, heightOf, surfaces });
     const faceGroups = new Map(faces.map(fc => {
       const g = new THREE.Group();
       g.name = 'face:' + fc.id;
@@ -799,10 +829,11 @@ export function buildPropertyGroup(property, opts) {
     // Each face's regions (wall-regions.js): the pieces its trim and casings divide it into,
     // each drawn in its own finish and painted on its own.
     const levelTrims = (property.trims || []).filter(t => view.walls.some(w => w.id === t.wallId));
-    const regions = new Map(faces.map(fc => [fc.id, faceRegions(fc, { walls: view.walls, openings, trims: levelTrims, heightOf: w => w.height || H })]));
+    view.trimFace = trimFaceContext({ ...view, openings, trims:levelTrims, heightOf, surfaces });
+    const regions = new Map(faces.map(fc => [fc.id, faceRegions(fc, { ...view, openings, trims:levelTrims, heightOf })]));
     lg.userData.regions = regions;
     view.walls.forEach(wall => {
-      const wg = buildWallGroup(wall, openings, view, Object.assign({ faces, regions }, ctx));
+      const wg = buildWallGroup(wall, openings, view, { ...ctx, faces, regions, shell });
       for (const { faceId, object } of wg.userData.faceParts || []) faceGroups.get(faceId)?.add(object);
       delete wg.userData.faceParts;
       lg.add(wg);
@@ -916,6 +947,19 @@ export function buildGround(property, opts) {
   return group;
 }
 
+function openingsByWall(openings) {
+  const result = new Map();
+  for (const o of openings) {
+    if (!result.has(o.wallId)) result.set(o.wallId, []);
+    result.get(o.wallId).push(o);
+  }
+  return result;
+}
+function levelWallCores(property, lvl) {
+  const H = levelHeight(property,lvl.id);
+  return wallCores(wallVolumeInputs(wallsOn(property,lvl.id), openingsByWall(openingsOn(property,lvl.id)), w => w.height || H));
+}
+
 // Plan-space quads (4 corners, world x/z) covering every wall solid that a horizontal cut at
 // world `height` passes through, on every level the cut runs through (a wall spans its level's
 // elevation to elevation + height); the viewer draws these as dark section caps over the
@@ -929,17 +973,10 @@ export function wallCapRects(property, height, opts) {
     const local = height - lvl.elevation;           // cut height in the level's own frame
     const H = levelHeight(property, lvl.id);
     if (local < 0 || local > H) continue;
-    const walls = wallsOn(property, lvl.id);
-    const openings = openingsOn(property, lvl.id);
-    for (const wall of walls) {
-      const { solids, L } = wallSolids(wall, openings, H);
-      if (L < 0.01) continue;
-      const f = wallFrame(wall);
-      const ends = wallEnds(wall, walls, 0);
-      for (const s of solids) {
-        if (s.v0 > local || s.v1 < local) continue;
-        const fp = wallSliceFootprint(s, f, ends).map(([x, z]) => [wall.ax + f.ux * x + f.nx * z, wall.ay + f.uy * x + f.ny * z]);
-        // The viewer draws four-corner quads: fan a pointed footprint into quads, repeating the last corner.
+    for (const cores of levelWallCores(property,lvl).values()) {
+      for (const { v0, v1, points:fp } of cores) {
+        if (v0 > local || v1 < local || v1 === local && local < H) continue;
+        // The viewer draws quads: fan into quads, repeating an unmatched last corner.
         for (let i = 1; i + 1 < fp.length; i += 2) rects.push([fp[0], fp[i], fp[i + 1], fp[Math.min(i + 2, fp.length - 1)]]);
       }
     }
@@ -956,17 +993,9 @@ export function wallCapPolygons(property, n, d, opts) {
   const hidden = opts && opts.hiddenLevels;
   for (const lvl of property.levels) {
     if (hidden && hidden.has(lvl.id)) continue;
-    const H = levelHeight(property, lvl.id);
-    const walls = wallsOn(property, lvl.id);
-    const openings = openingsOn(property, lvl.id);
-    for (const wall of walls) {
-      const { solids, L } = wallSolids(wall, openings, H);
-      if (L < 0.01) continue;
-      const f = wallFrame(wall);
-      const ends = wallEnds(wall, walls, 0);
-      for (const s of solids) {
-        const fp = wallSliceFootprint(s, f, ends).map(([x, z]) => [wall.ax + f.ux * x + f.nx * z, wall.ay + f.uy * x + f.ny * z]);
-        const poly = cutPrism(fp, lvl.elevation + s.v0, lvl.elevation + s.v1, n, d);
+    for (const cores of levelWallCores(property,lvl).values()) {
+      for (const { v0, v1, points } of cores) {
+        const poly = cutPrism(points, lvl.elevation + v0, lvl.elevation + v1, n, d);
         if (poly) polys.push(poly);
       }
     }

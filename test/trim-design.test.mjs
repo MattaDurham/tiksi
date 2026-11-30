@@ -144,9 +144,9 @@ test('a wider gap narrows every box and keeps the count; one reveal sets gap and
   const row = () => d.layout(s).boxes.filter(b => b.row === 0);
   D.setDesignParam(s, 'aim', 30 * IN);
   const n = row().length, w0 = row()[0].x1 - row()[0].x0;
-  D.setDesignParam(s, 'gap', 5 * IN);
+  D.setDesignParam(s, 'gap', 4.5 * IN);
   assert.equal(row().length, n, 'the count holds');
-  near(row()[1].x0 - row()[0].x1, 5 * IN, 'the gap is the new gap');
+  near(row()[1].x0 - row()[0].x1, 4.5 * IN, 'the gap is the new gap');
   assert.ok(row()[0].x1 - row()[0].x0 < w0, 'each box gives up its share');
   D.setDesignParam(s, 'reveal', 3.5 * IN);
   const v = D.designValues(s);

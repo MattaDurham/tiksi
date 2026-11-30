@@ -26,6 +26,10 @@ import { tagShown, tagIdOf, tagById, phaseOfKey, phasedTagName, phaseShown, PHAS
 import { thresholdFloors } from './threshold-floors.js';
 import { fixtureShape, fixtureMirrorParams, fixtureLocalFrame, fixtureParts, fixtureLabel, fixturesOn, normaliseFixture, FIXTURE_FALLBACK } from './fixtures.js';
 import { trimMeshParts } from './trim-mesh.js';
+import { wallVolumeInputs, wallCores } from './wall-core.js';
+import { wallSurfaces } from './wall-surfaces.js';
+import { exposedWallSpans, trimFaceContext } from './trim-face.js';
+import { wallFaceSpan } from './wall-joins.js';
 import { trimLabel, trimProduct } from './trims.js';
 import { mirrorsView, viewForm, viewSig, viewScene, sceneForm, applySceneToView, viewFromScene } from './mirror-views.js';
 
@@ -73,9 +77,19 @@ function wallParams(prop, w) {
 
 // The viewer and native writer consume the same wall-local triangles. This signature is
 // also a readback guard: a rigid wall move is safe only if its regenerated mitres still fit.
-function trimMeshes(prop, wall) {
-  const level = levelOfWall(prop, wall), view = { walls: wallsOn(prop, level.id), rooms: roomsOn(prop, level.id), wallHeight: levelHeight(prop, level.id) };
-  const openings = openingsOn(prop, level.id);
+function levelWallGeometry(prop, level) {
+  const walls = wallsOn(prop,level.id), openings = openingsOn(prop,level.id), wallHeight = levelHeight(prop,level.id);
+  const byWall = new Map(walls.map(w => [w.id,[]]));
+  for (const opening of openings) byWall.get(opening.wallId)?.push(opening);
+  const heightOf = w => w.height || wallHeight;
+  const inputs = wallVolumeInputs(walls,byWall,heightOf);
+  const surfaces = wallSurfaces(walls,byWall,heightOf,inputs);
+  const trimFace = trimFaceContext({ walls, openings, trims:prop.trims, heightOf, surfaces });
+  return { view:{ walls, wallHeight, trimFace }, openings, cores:wallCores(inputs), inputs, surfaces };
+}
+
+function trimMeshes(prop, wall, geometry = levelWallGeometry(prop,levelOfWall(prop,wall))) {
+  const { view, openings } = geometry;
   return (prop.trims || []).filter(t => t.wallId === wall.id).sort((a, b) => String(a.id).localeCompare(String(b.id))).map(source => {
     const { parts } = trimMeshParts(source, wall, view, openings);
     return { source, parts, meshSig: hash(JSON.stringify(stableDetail(parts.map(p => ({ role: p.role, positions: p.positions }))))) };
@@ -208,7 +222,7 @@ export function mirrorSpec(prop, materials, legacy = false) {
   // Each group goes on its Tiksi tag as a SketchUp tag of the same name with the object's half:
   // "Walls_e" (existing) or "Walls_p" (proposed); '' = the level's tag.
   const tag = key => { const t = tagById(prop, tagIdOf(prop, key)); return t ? phasedTagName(t.name, phaseOfKey(prop, key)) : ''; };
-  const walls = [];
+  const walls = [], geometryByLevel = new Map();
   for (const w of prop.walls || []) {
     const st = state.get(w.id);
     if (!st) continue;
@@ -257,7 +271,16 @@ export function mirrorSpec(prop, materials, legacy = false) {
     const ids = wallFaceMaterialIds(w, roomsOn(prop, lvl.id));
     const faces = Object.fromEntries(Object.entries(ids).map(([face, id]) => [face, finish(id, 'wall', 'wall ' + w.id)]));
     const wall = Object.assign({ id: w.id, level: lvl.id, elevation: lvl.elevation, name: 'Wall ' + w.id, holes, materials: faces, tag: tag('wall:' + w.id) }, st.params);
-    if (wall.trimState) wall.trims = trimMeshes(prop, w).map(({ source, parts, meshSig }) => ({
+    if (!geometryByLevel.has(lvl.id)) geometryByLevel.set(lvl.id,levelWallGeometry(prop,lvl));
+    const geometry = geometryByLevel.get(lvl.id);
+    const core = geometry.cores.get(w.id) || [];
+    const input = geometry.inputs.find(q => q.wall === w);
+    if (geometry.view.walls.length > 1 && input) {
+      wall.core = core.map(({ v0, v1, local }) => ({ v0, v1, footprint:local }));
+      const { a,b } = input.ends, h = input.f.h;
+      wall.coreEnds = [a,b].map(({ pos,neg,tip }) => [[pos,h], ...(tip ? [[tip.x,tip.z]] : []), [neg,-h]]);
+    }
+    if (wall.trimState) wall.trims = trimMeshes(prop, w, geometry).map(({ source, parts, meshSig }) => ({
       id: source.id, name: trimLabel(source), tag: tag('trim:' + source.id), source: structuredClone(source), product: structuredClone(trimProduct(source)), meshSig,
       parts: parts.map(part => ({ role: part.role, positions: part.positions,
         material: part.role === 'backer' ? { id: null, name: 'Trim backer', color: '#2b2825' } : finish(source.material || 'mat-trim', 'door', 'trim ' + source.id) })),
@@ -268,10 +291,16 @@ export function mirrorSpec(prop, materials, legacy = false) {
       if (!specified || !sides[side]) continue;
       const detail = baseboardDetail(w, sign);
       if (!(detail.height > 0) || !(detail.depth > 0)) continue;
-      for (const s of wallSolids(w, prop.openings || [], st.params.height).solids) {
+      const surfaces = geometry.surfaces.filter(r => r.wall === w && r.edge.side === sign);
+      for (const s of wallSolids(w, geometry.openings, st.params.height).solids) {
         if (s.v0 >= .001) continue;
-        const height = Math.min(detail.height, s.v1);
-        (wall.baseboards ||= []).push({ s0: s.s0, s1: s.s1, side, ...detail, height, radius: Math.min(detail.radius, height), material: finish('mat-trim', 'door', 'wall ' + w.id) });
+        const height = Math.min(detail.height,s.v1);
+        const [start,end] = wallFaceSpan(s,input.f.L,input.ends,sign);
+        for (const span of exposedWallSpans(surfaces,0,height)) {
+          const s0 = Math.max(start,span.x0), s1 = Math.min(end,span.x1);
+          if (s1 - s0 <= 1e-6) continue;
+          (wall.baseboards ||= []).push({ s0, s1, side, ...detail, height, radius:Math.min(detail.radius,height), material:finish('mat-trim','door','wall ' + w.id) });
+        }
       }
     }
     walls.push(wall);
