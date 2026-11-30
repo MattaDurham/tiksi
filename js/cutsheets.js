@@ -3,8 +3,9 @@
 
 import {
   ws, escapeHtml, fmtMoney, fmtLen, fmtArea, fmtDate, isoToday,
-  allScopeItems, elementInfo, materialById, itemTotals,
+  allScopeItems, elementInfo, materialById,
 } from './store.js';
+import { hasItemBreakdown, scopeEstimate, scopeDays, jobSettings } from './job.js';
 import { printSheet } from './print-sheet.js';
 import { safeResearchUrl } from './research.js';
 
@@ -140,7 +141,7 @@ function sitePhotosHtml(photos) {
 }
 
 export function itemSheetHtml(project, item) {
-  const t = itemTotals(item);
+  const cost = scopeEstimate(item, jobSettings(project)), t = cost.price;
   const photos = sitePhotosFor(item);
   const prods = ws.data.products.filter(p => (p.itemIds || []).includes(item.id));
   const elements = (item.elementIds || []).map(id => elementInfo(project.propertyId, id)).filter(Boolean);
@@ -158,9 +159,10 @@ export function itemSheetHtml(project, item) {
       <tbody><tr>
         <td class="num">${escapeHtml(item.qty ?? 1)}</td><td>${escapeHtml(item.unit || 'ls')}</td>
         <td class="num">${fmtMoney(t.low)}</td><td class="num"><b>${fmtMoney(t.likely)}</b></td><td class="num">${fmtMoney(t.high)}</td>
-        <td class="num">${escapeHtml(item.durationDays || 0)} days</td>
+        <td class="num">${+scopeDays(item).toFixed(2)} days</td>
       </tr></tbody></table>
 
+    ${hasItemBreakdown(item) ? `<p>${fmtMoney(cost.materials)} materials · ${+cost.hours.toFixed(2)} labor hours · ${fmtMoney(cost.labor)} before discount · ${fmtMoney(cost.discount.likely)} labor discount.</p>` : ''}
     ${elements.length ? `<h2>Model elements (digital twin)</h2>
     <table><thead><tr><th>Element</th><th class="num">Length (wall CL)</th><th class="num">Height</th><th class="num">Area (wall CL)</th><th>Material</th></tr></thead>
       <tbody>${elements.map(e => `<tr>

@@ -154,14 +154,14 @@ onWorkspaceReplace(() => { rev++; });
 const trimMemo = new Map(), jobMemo = new Map();
 
 // The trim estimate of a job's drawn sections, or null when it has none.
-export function trimOf(p) {
+export function trimOf(p, include) {
   const root = rootOf(p), prop = propOf(root);
   if (!root || !prop || !(prop.trims || []).length) return null;
   const s = jobSettings(root);
-  const key = [rev, ws.data, s.laborRate, s.sparePerMoulding, JSON.stringify(root.job || {})].join('|');
+  const ids = new Set(treeOf(root).filter(x => !include || include(x)).map(x => x.id));
+  const key = [rev, s.laborRate, s.sparePerMoulding, JSON.stringify(root.job || {}), [...ids].join(',')].join('|');
   const hit = trimMemo.get(root.id);
   if (hit && hit.key === key && hit.data === ws.data) return hit.value;
-  const ids = new Set(treeOf(root).map(x => x.id));
   const sections = (prop.trims || []).filter(t => t.projectId && ids.has(t.projectId));
   let value = null;
   if (sections.length) {
@@ -203,8 +203,8 @@ export function trimOf(p) {
 // The trim estimate as the trim package prints it: the job's contingency included, so the book's
 // total is ESTIMATE's cost of the trim plus contingency (overhead, profit and tax are the client's
 // price, on the proposal).
-export function trimForBook(p) {
-  const t = trimOf(p), s = jobSettings(p);
+export function trimForBook(p, include) {
+  const t = trimOf(p, include), s = jobSettings(p);
   if (!t || t.error) return null;
   return estimateTrim({ ...t.inputs, settings: { ...t.settings, laborRate: s.laborRate, contingency: s.contingency, sparePerMoulding: s.sparePerMoulding } });
 }
@@ -240,10 +240,52 @@ function hoursOf(lines, taskById) {
     const t = (taskById && taskById[l.task]) || {};
     const rate = Number(l.rate != null ? l.rate : t.hours) || 0;
     h.likely += l.hours;
-    h.low += l.qty * (t.low != null ? t.low : rate);
-    h.high += l.qty * (t.high != null ? t.high : rate);
+    h.low += l.qty * (l.eachSet || t.low == null ? rate : t.low);
+    h.high += l.qty * (l.eachSet || t.high == null ? rate : t.high);
   }
   return h;
+}
+
+// Existing installed prices remain lump sums. A measured or manual item can carry separate
+// materials and hours per unit, both priced by the same rules as drawn trim.
+export const hasItemBreakdown = it => Number.isFinite(it.materialsEach) || Number.isFinite(it.hoursEach);
+export const PRODUCTIVE_HOURS_PER_DAY = 6;
+const nonnegative = value => Math.max(0, Number(value) || 0);
+export function scopeHours(it) {
+  return hasItemBreakdown(it) ? nonnegative(it.hoursEach) * (it.qty ?? 1) : null;
+}
+export function scopeDays(it) {
+  return it.durationFromHours || it.durationDays == null ? (scopeHours(it) || 0) / PRODUCTIVE_HOURS_PER_DAY : nonnegative(it.durationDays);
+}
+export function scopeEstimate(it, s) {
+  const split = hasItemBreakdown(it);
+  const materials = split ? nonnegative(it.materialsEach) * (it.qty ?? 1) : 0;
+  const hours = scopeHours(it) || 0;
+  const labor = one3(hours * s.laborRate);
+  const itemCost = split ? zero3() : itemTotals(it);
+  return { materials, hours, labor: labor.likely, itemCost,
+    ...priced(add3(one3(materials), add3(labor, itemCost)), materials, s, labor) };
+}
+function scopeCosts(items, s) {
+  const scope = { materials: 0, hours: zero3(), labor: zero3(), itemCost: zero3() };
+  for (const it of items) {
+    const q = scopeEstimate(it, s);
+    scope.materials += q.materials;
+    scope.hours = add3(scope.hours, one3(q.hours));
+    scope.labor = add3(scope.labor, one3(q.labor));
+    scope.itemCost = add3(scope.itemCost, q.itemCost);
+  }
+  return scope;
+}
+const sumOf = (parts, k) => parts.reduce((t, x) => add3(t, x[k]), zero3());
+export function jobAmounts(parts) {
+  return {
+    materials: parts.reduce((n, r) => n + r.materials, 0),
+    hours: sumOf(parts, 'hours'), labor: sumOf(parts, 'labor'), itemCost: sumOf(parts, 'itemCost'),
+    cost: sumOf(parts, 'cost'), contingency: sumOf(parts, 'contingency'), markup: sumOf(parts, 'markup'),
+    discount: sumOf(parts, 'discount'), price: sumOf(parts, 'price'),
+    tax: parts.reduce((n, x) => n + x.tax, 0),
+  };
 }
 
 // The whole job. Rooms: [{ key, name, project, trim: [estimate rooms], items, materials, supplies,
@@ -280,29 +322,26 @@ export function jobOf(p) {
     const names = new Set(room.trim.map(r => r.name));
     room.boards = okTrim ? Object.values(okTrim.alloc || {}).filter(a => names.has(a.room)).reduce((n, a) => n + a.qty * a.price, 0) : 0;
     room.supplies = room.trim.reduce((n, r) => n + (r.supplies || 0), 0);
-    room.materials = room.boards + room.supplies;
-    room.hours = tenth3(room.trim.reduce((h, r) => add3(h, hoursOf(r.labor, taskById)), zero3()));
+    const scope = scopeCosts(room.items, s);
+    room.materials = room.boards + room.supplies + scope.materials;
+    room.scopeMaterials = scope.materials;
+    room.trimHours = tenth3(room.trim.reduce((h, r) => add3(h, hoursOf(r.labor, taskById)), zero3()));
+    room.hours = add3(room.trimHours, scope.hours);
     room.labor = mul3(room.hours, s.laborRate);
-    room.itemCost = room.items.reduce((t, it) => add3(t, itemTotals(it)), zero3());
+    room.itemCost = scope.itemCost;
     room.days = room.trim.reduce((n, r) => n + (r.days || 0), 0);
     room.pieces = room.trim.reduce((n, r) => n + (r.pieces || 0), 0);
     room.trimLf = room.trim.reduce((n, r) => n + (r.trimLf || 0), 0);
     room.storePieces = room.trim.reduce((n, r) => n + Object.values(r.sticks || {}).reduce((a, b) => a + b, 0), 0);
     Object.assign(room, priced(add3(add3(one3(room.materials), room.labor), room.itemCost), room.materials, s, room.labor));
   }
-  const other = { items: otherItems, itemCost: otherItems.reduce((t, it) => add3(t, itemTotals(it)), zero3()) };
-  Object.assign(other, priced(other.itemCost, 0, s));
-  const parts = [...rooms, other];
-  const sum = k => parts.reduce((t, x) => add3(t, x[k]), zero3());
+  const other = { items: otherItems, ...scopeCosts(otherItems, s) };
+  Object.assign(other, priced(add3(one3(other.materials), add3(other.labor, other.itemCost)), other.materials, s, other.labor));
   const job = {
     root, settings: s, trim, tree, rooms, other, covered,
-    materials: rooms.reduce((n, r) => n + r.materials, 0),
     boards: rooms.reduce((n, r) => n + r.boards, 0),
     supplies: rooms.reduce((n, r) => n + r.supplies, 0),
-    hours: rooms.reduce((h, r) => add3(h, r.hours), zero3()),
-    labor: rooms.reduce((t, r) => add3(t, r.labor), zero3()),
-    itemCost: sum('itemCost'), cost: sum('cost'), contingency: sum('contingency'), markup: sum('markup'), discount: sum('discount'),
-    tax: parts.reduce((n, x) => n + x.tax, 0), price: sum('price'),
+    ...jobAmounts([...rooms, other]),
   };
   job.schedule = jobSchedule(job);
   jobMemo.set(root.id, { key, data: ws.data, trim, value: job });
@@ -321,13 +360,19 @@ export function jobSchedule(job, include = () => true) {
     if (!room.days || !include(room.project)) continue;
     const id = 'trim:' + room.key;
     rows.push({ id, name: room.name, kind: 'trim', room, project: room.project, durationDays: room.days, deps: prev ? [prev] : [], crew: 'Carpenter',
-      hours: room.hours.likely });
+      hours: room.trimHours.likely });
     prev = id;
   }
-  const add = (x, items) => { if (!include(x)) return; for (const it of items) if ((Number(it.durationDays) || 0) > 0) rows.push({ id: it.id, name: it.name || 'Item', kind: 'item', item: it, project: x,
-    room: job.rooms.find(r => r.project === x && r.project !== job.root) || null, durationDays: Number(it.durationDays), deps: it.deps || [], crew: it.crew || '' }); };
+  const add = (project, items, room) => {
+    if (!include(project)) return;
+    for (const it of items) {
+      const durationDays = scopeDays(it);
+      if (durationDays > 0) rows.push({ id: it.id, name: it.name || 'Item', kind: 'item', item: it, project, room,
+        durationDays, deps: it.deps || [], crew: it.crew || '', hours: scopeHours(it) });
+    }
+  };
   add(job.root, job.other.items);
-  for (const room of job.rooms) if (room.project !== job.root) add(room.project, room.items);
+  for (const room of job.rooms) if (room.project !== job.root) add(room.project, room.items, room);
   const { sched, end, cyclic } = cpm(rows);
   return { rows: rows.filter(r => sched[r.id]), sched, days: Math.ceil(end - 1e-9), cyclic };
 }
@@ -350,7 +395,7 @@ export function useJobRules() {
   setProjectRules({
     cost: p => {
       const root = rootOf(p);
-      if (!root || (!root.job && !trimOf(root))) return null;
+      if (!root) return null;
       return projectShare(p);
     },
     work: (p, include) => {

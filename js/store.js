@@ -714,6 +714,7 @@ function validateWorkspace(d) {
     if (p.items != null && !Array.isArray(p.items)) throw new Error('project items must be a list');
     for (const it of p.items || []) {
       if (!it || typeof it !== 'object' || Array.isArray(it)) throw new Error('project contains an invalid item');
+      for (const key of ['materialsEach', 'hoursEach']) if (it[key] != null && (!Number.isFinite(it[key]) || it[key] < 0)) throw new Error('item ' + key + ' must be a nonnegative number');
       for (const key of ['deps', 'elementIds']) if (it[key] != null && !Array.isArray(it[key])) throw new Error('item ' + key + ' must be a list');
     }
   }
@@ -1189,7 +1190,8 @@ export function projectWork(pr, include) {
 
 // How far a project's scope has got: items with any price, and items marked done. A $0
 // total means nothing when no item is priced, so the views say "no prices" instead.
-export function itemPriced(it) { return [it.low, it.likely, it.high].some(v => Number(v) > 0); }
+export function itemPriced(it) { return Number.isFinite(it.materialsEach) || Number.isFinite(it.hoursEach)
+    ? it.materialsEach > 0 || it.hoursEach > 0 : [it.low, it.likely, it.high].some(v => Number(v) > 0); }
 export function projectProgress(pr) {
   const items = pr.items || [];
   return { items: items.length, priced: items.filter(itemPriced).length, done: items.filter(it => it.status === 'done').length };

@@ -302,3 +302,43 @@ test('the job\'s supplies: a count or price typed over the rule, one removed and
   near(J.jobOf(root).trim.totals.supplies, total0, 'put back and reset, the list is as counted');
   assert.ok(!root.job || !root.job.supplies, 'and nothing is left stored');
 });
+
+test('separate scope materials and hours receive the project tax and labor discount', () => {
+  const { paint } = setup();
+  paint.job = { laborRate: 150, discount: 0.75, taxRate: 0.08 };
+  paint.items.push({ id: 'it-casing', name: 'Casing', qty: 3, materialsEach: 25, hoursEach: 1.2,
+    durationFromHours: true, durationDays: 3.6, likely: 999, deps: [] });
+  const job = J.jobOf(paint), item = job.schedule.rows.find(row => row.id === 'it-casing');
+  near(job.materials, 75, 'scope materials');
+  near(job.hours.likely, 3.6, 'scope labor hours');
+  near(job.labor.likely, 540, 'scope labor before discount');
+  near(job.discount.likely, 405, 'labor discount');
+  near(job.tax, 6, 'tax on materials');
+  near(job.price.likely, 516, 'includes the unchanged installed-price item');
+  near(item.durationDays, .6, 'six productive hours per day, with explicit auto schedule');
+  near(store.projectTotals(paint).likely, job.price.likely, 'program totals match');
+});
+
+test('project documents use the selected work and group each project on the same room row', () => {
+  const { prop, root, study, den, paint } = setup();
+  const paintStudy = { id: 'p-paint-study', parentId: paint.id, propertyId: prop.id, name: 'Study paint', roomId: study.roomId, selected: true,
+    items: [{ id: 'it-painted-study', name: 'Prepare and paint study', qty: 1, materialsEach: 50, hoursEach: 2 }] };
+  store.ws.data.projects.push(paintStudy);
+  root.selected = false;
+  den.selected = false;
+  paint.after = root.id;
+  store.touch();
+  const selected = docs.selectedDocumentJobs(store.ws.data.projects, '2026-12-07');
+  assert.deepEqual(selected.groups.map(j => j.root.name), ['Trim', 'Paint']);
+  near(selected.price.likely, P.programTotals(store.ws.data.projects).likely, 'same totals as Estimate');
+  const { html } = docs.summaryHtml(selected, prop);
+  assert.match(html, /Additional hours/);
+  assert.match(html, /scope="row">Study<\/th>.*\$50\.00/);
+  assert.doesNotMatch(html, /scope="row">Den<\/th>|scope="row">Study paint<\/th>/);
+  const scope = docs.proposalHtml(selected, prop).html;
+  assert.match(scope, /Prepare and paint study/);
+  assert.doesNotMatch(scope, /Measure and order|<b>Den<\/b>/);
+  assert.equal(selected.schedule.days, J.jobOf(study).rooms[0].days + 3);
+  for (const p of store.ws.data.projects) p.selected = false;
+  assert.equal(docs.selectedDocumentJobs(store.ws.data.projects, '2026-12-07'), null);
+});
