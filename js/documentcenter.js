@@ -6,7 +6,7 @@
 
 import {
   ws, touch, onChange, activeProperty, escapeHtml as esc, fmtLen, parseLen, isoToday, levelHeight, activeLevel,
-  projectSlice,
+  projectSlice, localDrawingBaseline, commitLocalDrawingIssue, deleteFile, deleteThumb,
 } from './store.js';
 import { icon } from './icons.js';
 import { touchDevice } from './render-quality.js';
@@ -16,7 +16,7 @@ import { diskWorkspace } from './disk-workspace.js';
 import {
   PAPERS, SCALES, STYLES, KINDS, SCHEDULE_SOURCES, ELEVATION_SIDES, paperOf, drawingArea, fitScale, nextScale, scaleLabel,
   newSet, newSheet, newViewport, nextSheetNumber, numberViewports, normalizeViewport, lineFrame, lineThrough, elevationLine,
-  pdfFromJpegs, worldSpan,
+  worldSpan, planCalloutIds, planCallouts, drawingTarget,
 } from './doc-sets.js';
 import { renderViewport, geometrySignature, tagSignature, modelBounds3d, releaseRenderer } from './sheet-render.js';
 import { programForTag } from './program-tags.js';
@@ -25,24 +25,18 @@ import { sheetSvg } from './sheet-compose.js';
 import { modelBounds } from './geometry.js';
 import { planeOf } from './section-planes.js';
 import { photoBytes } from './photos-store.js';
-import { renderPdfPage, addDocumentFromFile } from './documents.js';
+import { renderPdfPage, addDocumentFromFile, stageDocument } from './documents.js';
+import { drawingInputs, captureDrawing, drawingProblems } from './drawing-issue.js';
+import { drawingPdf } from './drawing-pdf.js';
+import { duplicateOpeningMarks, openingMarkWasIssued, replaceDuplicateOpeningMark, openingSchedule } from './opening-schedule.js';
+import { sameJson } from './workspace-merge.js';
+import { sha256 } from './sha256.js';
+import { working } from './work-in-progress.js';
 import { lastCameraView } from './viewer3d.js';
 
 const PT = 72;
-const EXPORT_DPI = 150;            // model renders and pictures inside views
-const SHEET_DPI = 300;             // the sheet itself: 6.5-point dimensions and schedules stay sharp
-const TOUCH_MAX_PX = 16e6;         // iPhone and iPad Safari refuse a canvas over about 16.7 million pixels
-const DESKTOP_MAX_SIDE = 16384;    // the longest canvas side desktop Chrome and Safari draw
-const DESKTOP_MAX_PX = 268e6;      // and the most pixels desktop Chrome allows in one canvas
-// The sheet's resolution. On a touch device (touchDevice() in render-quality.js) 300 dpi, or less
-// on larger paper so the page stays under TOUCH_MAX_PX (letter 300 dpi, tabloid 292, ARCH C 192,
-// ARCH D 136). On a computer 300 dpi up to the desktop browser's limits, which every paper here
-// fits, and never under the 150 dpi sheets were drawn at before.
-export function sheetDpi(paper, touch = touchDevice()) {
-  const area = paper.w * paper.h;
-  if (touch) return Math.min(SHEET_DPI, Math.floor(Math.sqrt(TOUCH_MAX_PX / area)));
-  return Math.max(EXPORT_DPI, Math.min(SHEET_DPI, Math.floor(DESKTOP_MAX_SIDE / Math.max(paper.w, paper.h)), Math.floor(Math.sqrt(DESKTOP_MAX_PX / area))));
-}
+const EXPORT_DPI = 150; // raster viewports; the sheet and its annotation stay vector
+let exporting = false;
 
 let el = null, prop = null;
 let setId = '', sheetId = '', selectedId = '', adjustId = '';
@@ -190,7 +184,7 @@ function renderToolbar() {
   bar.innerHTML = `<span class="dc-add-label">ADD</span>${add}<span class="dc-sp"></span>
     <button class="btn small" data-zoom="-1" title="Zoom out">−</button><button class="btn small" data-zoom="0" title="Fit the sheet">FIT</button><button class="btn small" data-zoom="1" title="Zoom in">+</button>
     <button class="btn small" data-refresh title="Render every view on this sheet again">REFRESH</button>
-    <button class="btn small" data-pdf title="Download this set as a PDF">DOWNLOAD PDF</button>
+    <button class="btn small" data-pdf title="Download a draft without recording a revision">DOWNLOAD DRAFT PDF</button>
     <button class="btn small primary" data-save title="Save this set as a PDF in the property's documents, as the next revision">SAVE PDF TO PROJECT</button>`;
   bar.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addViewport(b.dataset.add));
   bar.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => {
@@ -199,8 +193,9 @@ function renderToolbar() {
     drawSheet(true);
   });
   bar.querySelector('[data-refresh]').onclick = () => { cache.clear(); images = new Map(); drawSheet(true); };
-  bar.querySelector('[data-pdf]').onclick = () => exportPdf(false);
-  bar.querySelector('[data-save]').onclick = () => exportPdf(true);
+  bar.querySelector('[data-pdf]').onclick = () => working(exportPdf(false));
+  bar.querySelector('[data-save]').onclick = () => working(exportPdf(true));
+  if (exporting) bar.querySelectorAll('button').forEach(b => b.disabled = true);
 }
 
 function setStatus(t) { status = t; const s = el?.querySelector('[data-status]'); if (s) s.textContent = t; }
@@ -270,6 +265,10 @@ async function addViewport(kind, extra = {}) {
     v = newViewport('schedule', box, { title: SCHEDULE_SOURCES.openings, source: 'openings' });
   } else {
     v = newViewport('text', box, { title: 'Notes', text: 'GENERAL NOTES\n1. Field-verify every dimension before ordering or cutting.\n2. ' });
+  }
+  if (v.kind === 'plan') v.callouts = planCalloutIds(curSet(), v);
+  if (v.kind === 'section') for (const sh of curSet().sheets) for (const plan of sh.viewports) {
+    if (plan.kind === 'plan') plan.callouts = [...planCalloutIds(curSet(), plan), v.id];
   }
   sheet.viewports.push(v);
   numberViewports(curSet());
@@ -351,31 +350,46 @@ let redrawRaf = 0;
 function scheduleRedraw() { if (!redrawRaf) redrawRaf = requestAnimationFrame(() => { redrawRaf = 0; drawSheet(); }); }
 
 // A data URL for one viewport's picture at px x py: a model render, a photo, or a document page.
-async function imageHref(v, px, py, type = 'image/png') {
+async function imageHref(v, px, py, type = 'image/png', drawing) {
+  const source = drawing?.property || prop;
   if (v.kind === 'image') {
-    const ph = (prop.photos || []).find(p => p.id === v.photoId);
+    const ph = (source.photos || []).find(p => p.id === v.photoId);
     if (!ph) return '';
+    const buf = drawing ? drawing.bytes.get(ph.id) : await photoBytes(ph.id);
+    if (!buf) return ph.thumb || '';
     if (ph.mime === 'application/pdf') {
-      const r = await renderPdfPage(ph.id, v.page, Math.max(px, py));
+      const id = drawing ? ph.id + ':' + drawing.context.materials.textureSource.hashes[ph.id] : ph.id;
+      const r = await renderPdfPage(id, v.page, Math.max(px, py), buf);
+      if (drawing && v.page !== r.page) throw new Error('That page is no longer in the source document.');
       return r.canvas.toDataURL('image/jpeg', 0.9);
     }
-    const buf = await photoBytes(ph.id);
-    if (!buf) return ph.thumb || '';
     const bmp = await createImageBitmap(new Blob([buf], { type: ph.mime || 'image/jpeg' }), { imageOrientation: 'from-image' });
-    const s = Math.min(1, Math.max(px / bmp.width, py / bmp.height));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    bmp.close && bmp.close();
-    return c.toDataURL('image/jpeg', 0.9);
+    try {
+      const s = Math.min(1, Math.max(px / bmp.width, py / bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.9);
+    } finally { if (bmp.close) bmp.close(); }
   }
-  const canvas = await renderViewport(prop, v, px, py);
+  const canvas = await renderViewport(source, v, px, py, drawing?.context);
   return canvas ? canvas.toDataURL(type, 0.92) : '';
 }
 
 // ---------- pointer: select, move, resize, adjust ----------
 
 function bindSheet(svg) {
+  const follow = e => {
+    const marker = e.target.closest('[data-callout]');
+    if (!marker || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
+    const target = drawingTarget(curSet(), marker.dataset.callout);
+    if (!target?.label) return;
+    e.preventDefault();
+    sheetId = target.sheet.id; selectedId = target.view.id; adjustId = '';
+    render();
+  };
+  svg.addEventListener('click', follow);
+  svg.addEventListener('keydown', follow);
   // On a touch device the sheet is a viewer (renderToolbar): nothing on it moves under a finger.
   if (touchDevice()) return;
   // The sheet is redrawn while dragging (selecting a view redraws it too), so always measure
@@ -388,6 +402,7 @@ function bindSheet(svg) {
   };
   const snap = x => Math.round(x * 8) / 8;
   svg.addEventListener('pointerdown', e => {
+    if (e.target.closest('[data-callout]')) return;
     const handle = e.target.closest('[data-handle]');
     const hit = e.target.closest('[data-vp]');
     if (!hit && !handle) {
@@ -521,6 +536,11 @@ function renderInspector() {
   if (viewing) { host.innerHTML = docInspector(); bindDocInspector(host); return; }
   if (!set) { host.innerHTML = `<div class="dc-insp-empty"><b>Documents</b><p>A drawing set is a stack of sheets. Each sheet holds views of the model at a drawing scale (plans, sections, elevations and 3D views), plus photos, document pages, schedules and notes.</p><p>The views stay live: change the model and they redraw. SAVE PDF TO PROJECT keeps a dated copy as the next revision.</p></div>`; return; }
   if (v) { host.innerHTML = vpInspector(v); bindVpInspector(host, v); return; }
+  const duplicates = duplicateOpeningMarks(prop);
+  const location = duplicates.length ? new Map(openingSchedule(prop).map(r => [r.id, r.sides.map(s => s.name).join(' / ')])) : new Map();
+  const markRepairs = duplicates.flatMap(([mark, ids]) => ids.map(id =>
+    `<div class="dc-mark-fix"><span>${esc(mark + ' · ' + (location.get(id) || 'Removed opening') + ' · ' + id)}</span>
+      ${openingMarkWasIssued(prop, id, mark) ? '<span class="faint">Issued mark</span>' : `<button type="button" class="btn small" data-replace-mark="${esc(id)}">ASSIGN NEW MARK</button>`}</div>`)).join('');
   host.innerHTML = `<h3 class="kicker">SHEET</h3>
     ${field('Number', `<input type="text" data-sheet-f="number" value="${esc(sheet ? sheet.number : '')}">`)}
     ${field('Title', `<input type="text" data-sheet-f="title" value="${esc(sheet ? sheet.title : '')}">`)}
@@ -532,12 +552,19 @@ function renderInspector() {
     ${field('Client', `<input type="text" data-tb="client" value="${esc(set.titleBlock.client)}">`)}
     ${field('Drawn by', `<input type="text" data-tb="drawnBy" value="${esc(set.titleBlock.drawnBy)}">`)}
     ${field('Title block notes', `<textarea data-tb="notes" rows="3">${esc(set.titleBlock.notes)}</textarea>`)}
+    ${markRepairs ? `<h3 class="kicker">DUPLICATE OPENING MARKS</h3>${markRepairs}` : ''}
+    ${field('Next issue note', `<input type="text" maxlength="300" data-issue-note value="${esc(set.issueNote || '')}" placeholder="Issued">`)}
     <h3 class="kicker" style="margin-top:18px">REVISIONS</h3>
     ${set.revisions.length ? `<ul class="dc-revs">${set.revisions.slice().reverse().map(r => `<li><b>${r.n}</b> ${esc(r.date)} ${esc(r.note)} ${(prop.photos || []).some(p => p.id === r.documentId) ? `<button class="link-btn" data-open-rev="${esc(r.documentId)}">open</button>` : '<span class="faint">(PDF removed)</span>'}</li>`).join('')}</ul>` : '<p class="faint">None yet. SAVE PDF TO PROJECT saves revision 1.</p>'}
     <button class="btn small" data-del-set style="margin-top:14px">DELETE SET</button>`;
   host.querySelectorAll('[data-sheet-f]').forEach(i => i.onchange = () => { sheet[i.dataset.sheetF] = i.value.trim() || sheet[i.dataset.sheetF]; touch(); renderLists(); drawSheet(); });
   host.querySelectorAll('[data-set-f]').forEach(i => i.onchange = () => { set[i.dataset.setF] = i.value; touch(); renderLists(); zoom = 0; drawSheet(true); });
   host.querySelectorAll('[data-tb]').forEach(i => i.onchange = () => { set.titleBlock[i.dataset.tb] = i.value; touch(); drawSheet(); });
+  host.querySelectorAll('[data-replace-mark]').forEach(b => b.onclick = () => {
+    const mark = replaceDuplicateOpeningMark(prop, b.dataset.replaceMark);
+    if (mark) { touch(); renderInspector(); drawSheet(); setStatus('Assigned opening mark ' + mark + '.'); }
+  });
+  host.querySelector('[data-issue-note]').onchange = e => { set.issueNote = e.target.value.trim(); touch(); };
   host.querySelectorAll('[data-open-rev]').forEach(b => b.onclick = () => { viewing = { kind: 'doc', id: b.dataset.openRev, page: 1 }; render(); });
   host.querySelector('[data-del-sheet]')?.addEventListener('click', () => {
     if (!confirm('Delete sheet ' + sheet.number + ' and its views?')) return;
@@ -557,6 +584,10 @@ function vpInspector(v) {
   const styleSel = `<select data-f="style">${STYLES.map(s => opt(s.id, s.label, v.style)).join('')}</select>`;
   let kind = '';
   if (v.kind === 'plan') {
+    const selected = planCallouts(curSet(), v);
+    const available = allVps().filter(o => o.kind === 'section').map(o => ({ id: o.id, ...drawingTarget(curSet(), o.id) }));
+    const targets = [...available, ...selected.filter(t => !t.view)];
+    const callouts = targets.map(t => `<label><input type="checkbox" data-target="${esc(t.id)}" ${selected.some(x => x.id === t.id) ? 'checked' : ''}> ${esc(t.view ? (t.label ? t.label + ' · ' : 'Unnumbered · ') + t.view.title : 'Missing section · ' + t.id)}</label>`).join('');
     kind = `${field('Level', `<select data-f="levelId">${levels.map(l => opt(l.id, l.name, v.levelId || levels[0]?.id)).join('')}</select>`)}
       <div class="field-row">${field('Cut height', `<input type="text" data-len="cut" value="${esc(fmtLen(v.cut))}">`, 'above the floor')}${field('Scale', scaleSel)}</div>
       ${field('Model style', styleSel)}
@@ -564,6 +595,7 @@ function vpInspector(v) {
       <label><input type="checkbox" data-layer="dims" ${v.layers.dims ? 'checked' : ''}> Wall dimensions</label>
       <label><input type="checkbox" data-layer="rooms" ${v.layers.rooms ? 'checked' : ''}> Room names and areas</label>
       <label><input type="checkbox" data-layer="numbers" ${v.layers.numbers ? 'checked' : ''}> Door and window numbers</label></div>
+      ${callouts ? `<h3 class="kicker">SECTION CALLOUTS</h3><div class="dc-checks">${callouts}</div>` : ''}
       <button class="btn small" data-fit>FIT TO PLAN</button>`;
   } else if (v.kind === 'section' || v.kind === 'elevation') {
     const walls = (prop.walls || []);
@@ -572,7 +604,7 @@ function vpInspector(v) {
         : field('Cut line', `<select data-preset><option value="">Choose a line…</option>${opt('x', 'Across the plan, left to right', '')}${opt('y', 'Across the plan, top to bottom', '')}${walls.length ? `<optgroup label="Interior elevation of a wall">${walls.map((w, i) => opt('wall:' + w.id, 'Wall ' + (i + 1) + ' (' + fmtLen(Math.hypot(w.bx - w.ax, w.by - w.ay)) + ')', '')).join('')}</optgroup>` : ''}</select>`)}
       <button class="btn small" data-flip>LOOK THE OTHER WAY</button>
       ${v.kind === 'section' ? field('Show beyond the cut', `<input type="text" data-len="depth" value="${v.depth ? esc(fmtLen(v.depth)) : ''}" placeholder="everything">`, 'blank shows everything') : ''}
-      <p class="faint dc-line">Line from (${fmtLen(v.line[0])}, ${fmtLen(v.line[1])}) to (${fmtLen(v.line[2])}, ${fmtLen(v.line[3])}) in plan. Its marks show on plans in this set.</p>
+      <p class="faint dc-line">Line from (${fmtLen(v.line[0])}, ${fmtLen(v.line[1])}) to (${fmtLen(v.line[2])}, ${fmtLen(v.line[3])}) in plan. Plans in this set can reference this cut.</p>
       <button class="btn small" data-fit>FIT</button>`;
   } else if (v.kind === 'view3d') {
     const positions = prop.photoPositions || [];
@@ -607,6 +639,7 @@ function vpInspector(v) {
     ${v.tags ? vpTagsHtml(v) : ''}
     <h3 class="kicker" style="margin-top:16px">ON THE SHEET <span class="faint">inches</span></h3>
     <div class="field-row4">${['x', 'y', 'w', 'h'].map(k => field(k.toUpperCase(), `<input type="number" step="0.125" data-num="${k}" value="${v[k]}">`)).join('')}</div>
+    ${curSet().sheets.length > 1 ? field('Move to sheet', `<select data-move-view><option value="">Choose…</option>${curSet().sheets.filter(s => s !== curSheet()).map(s => opt(s.id, s.number + ' · ' + s.title, '')).join('')}</select>`) : ''}
     <div class="dc-btn-row"><button class="btn small" data-dup>DUPLICATE</button><button class="btn small" data-del>REMOVE</button></div>`;
 }
 
@@ -656,6 +689,19 @@ function bindVpInspector(host, v) {
     if (k === 'depth' && !i.value.trim()) { v.depth = 0; changed(true); return; }
     const m = parseLen(i.value, 'feet');
     if (Number.isFinite(m) && m > 0) { v[k] = m; changed(true); } else i.value = v[k] ? fmtLen(v[k]) : '';
+  });
+  host.querySelectorAll('[data-target]').forEach(i => i.onchange = () => {
+    const ids = new Set(planCalloutIds(curSet(), v));
+    if (i.checked) ids.add(i.dataset.target); else ids.delete(i.dataset.target);
+    v.callouts = [...ids]; changed();
+  });
+  host.querySelector('[data-move-view]')?.addEventListener('change', e => {
+    const source = curSheet(), target = curSet().sheets.find(s => s.id === e.target.value);
+    if (!target || target === source) return;
+    source.viewports = source.viewports.filter(o => o.id !== v.id);
+    target.viewports.push(v);
+    numberViewports(curSet());
+    sheetId = target.id; adjustId = ''; touch(); render();
   });
   host.querySelectorAll('[data-layer]').forEach(i => i.onchange = () => { v.layers[i.dataset.layer] = i.checked; changed(); });
   host.querySelector('[data-fit]')?.addEventListener('click', async () => {
@@ -737,11 +783,22 @@ function renderViewer() {
   stage.innerHTML = `<div class="dc-viewer"><div class="dc-viewer-page" data-page>Loading…</div></div>`;
   const host = stage.querySelector('[data-page]');
   const w = Math.min(2400, Math.round((stage.clientWidth - 60) * (window.devicePixelRatio || 1)));
+  const at = viewing.page;
   (async () => {
-    let href = '';
-    if (d.mime === 'application/pdf') href = (await renderPdfPage(d.id, viewing.page, w)).canvas.toDataURL('image/jpeg', 0.9);
-    else { const buf = await photoBytes(d.id); href = buf ? URL.createObjectURL(new Blob([buf], { type: d.mime })) : d.thumb; }
-    if (el && viewing && viewing.id === d.id) host.innerHTML = `<img src="${esc(href)}" alt="${esc(d.name)}">`;
+    let href = '', links = [];
+    if (d.mime === 'application/pdf') {
+      const issue = prop.docSets.some(set => set.revisions.some(r => r.documentId === d.id));
+      const rendered = await renderPdfPage(d.id, at, w, undefined, issue);
+      href = rendered.canvas.toDataURL('image/jpeg', 0.9);
+      links = rendered.links;
+    } else {
+      const buf = await photoBytes(d.id);
+      href = buf ? URL.createObjectURL(new Blob([buf], { type: d.mime })) : d.thumb;
+    }
+    if (!el || viewing?.id !== d.id || viewing.page !== at || !host.isConnected) return;
+    host.innerHTML = `<div class="dc-pdf-paper"><img src="${esc(href)}" alt="${esc(d.name)}">${links.map(l =>
+      `<button type="button" class="dc-pdf-link" style="left:${100 * l.x}%;top:${100 * l.y}%;width:${100 * l.w}%;height:${100 * l.h}%" data-pdf-page="${l.page}" aria-label="Open page ${l.page}" title="Open page ${l.page}"></button>`).join('')}</div>`;
+    host.querySelectorAll('[data-pdf-page]').forEach(b => b.onclick = () => { viewing.page = Number(b.dataset.pdfPage); render(); });
   })().catch(e => { host.textContent = 'This document could not be shown: ' + e.message; });
 }
 
@@ -753,6 +810,11 @@ function docInspector() {
     <p><b>${esc(d.name)}</b></p>
     <p class="faint">${d.mime === 'application/pdf' ? 'PDF' : 'Image'}${d.pageCount > 1 ? ', ' + d.pageCount + ' pages' : ''} · added ${esc(String(d.createdAt || '').slice(0, 10))}</p>
     ${rev ? `<p class="faint">Revision ${rev.r.n} of the drawing set "${esc(rev.s.name)}".</p>` : ''}
+    ${rev?.r.sourceHash ? `<details class="dc-issue-info"><summary>Issue record</summary>
+      ${Number.isInteger(rev.r.sourceRevision) ? `<p>Source workspace revision ${rev.r.sourceRevision}</p>` : ''}
+      <p>Source fingerprint <code>${esc(rev.r.sourceHash)}</code></p>
+      <p>PDF checksum <code>${esc(rev.r.pdfHash)}</code></p>
+      <p>Sheets ${esc((rev.r.sheets || []).map(sh => sh.number).join(', '))}</p></details>` : ''}
     ${d.pageCount > 1 ? `<div class="dc-pager"><button class="btn small" data-page="-1" ${viewing.page > 1 ? '' : 'disabled'}>◀</button><span>Page ${viewing.page} of ${d.pageCount}</span><button class="btn small" data-page="1" ${viewing.page < d.pageCount ? '' : 'disabled'}>▶</button></div>` : ''}
     ${d.notes ? `<p class="dc-notes">${esc(d.notes)}</p>` : ''}
     <p class="faint">PLACE ON SHEET puts this page on the open sheet. It also shows in PHOTOS, where it can be pinned in the 3D model.</p>`;
@@ -779,85 +841,103 @@ function download(blob, name) {
 // ---------- PDF ----------
 
 async function exportPdf(saveToProject) {
-  const set = curSet();
-  if (!set) return;
-  const bar = el.querySelector('[data-toolbar]');
-  bar.querySelectorAll('button').forEach(b => b.disabled = true);
+  const setIdAtStart = curSet()?.id, propertyId = prop?.id;
+  if (!setIdAtStart || exporting) return;
+  exporting = true; renderToolbar();
+  let staged, issue;
   try {
-    const date = isoToday(), dpi = sheetDpi(paperOf(set));
+    setStatus('Checking drawing inputs…');
+    if (saveToProject && diskWorkspace) await diskWorkspace.sync();
+    const sourceRevision = saveToProject ? diskWorkspace?.savedRevision : undefined;
+    const localBaseline = saveToProject && !diskWorkspace ? localDrawingBaseline(propertyId, setIdAtStart) : null;
+    const drawing = await captureDrawing(ws.data, propertyId, setIdAtStart);
+    const { set, sourceHash } = drawing;
+    const date = isoToday();
     if (saveToProject) {
-      const n = (set.revisions[set.revisions.length - 1]?.n || 0) + 1;
-      const name = set.name + ' - rev ' + n + ' - ' + date + '.pdf';
-      // The title block of the saved copy shows the revision it becomes. If drawing or storing
-      // the file fails, the revision goes again: no revision without its file.
-      const rev = { n, date, note: 'Issued', documentId: '' };
+      const n = Math.max(0, ...set.revisions.map(r => r.n)) + 1;
+      const rev = { n, date, note: set.issueNote || 'Issued', documentId: '', sourceHash,
+        ...(sourceRevision >= 0 ? { sourceRevision } : {}),
+        sheets: set.sheets.map(sh => ({ id: sh.id, number: sh.number })),
+        openingMarks: Object.fromEntries(openingSchedule(drawing.property).map(r => [r.id, r.number])) };
       set.revisions.push(rev);
-      let doc;
-      try {
-        const file = new File([await setPdf(set, k => setStatus('Rendering sheet ' + k + ' of ' + set.sheets.length + ' at ' + dpi + ' dpi for revision ' + n + '…'))], name, { type: 'application/pdf' });
-        doc = await addDocumentFromFile(prop, file);
-      } catch (e) {
-        const i = set.revisions.indexOf(rev);
-        if (i >= 0) set.revisions.splice(i, 1);
-        // Something else may have saved the project while the PDF rendered, with the revision
-        // in it: mark the project changed so the next save takes it off disk too.
-        touch();
-        // A redraw during the save may have drawn the revision on the paper; take it off again.
-        if (el) { renderLists(); renderInspector(); drawSheet(); }
-        throw e;
+      const findings = drawingProblems(drawing);
+      if (findings.length) throw new Error(findings.join('\n'));
+      const name = set.name + ' - rev ' + n + ' - ' + date + '.pdf';
+      const bytes = await setPdf(drawing, { date, progress: k => setStatus('Rendering sheet ' + k + ' of ' + set.sheets.length + ' for revision ' + n + '…') });
+      rev.pdfHash = await sha256(bytes.buffer);
+      for (const photo of drawing.property.photos.filter(p => p.file && drawing.bytes.has(p.id))) {
+        const current = await photoBytes(photo.id);
+        if (!current || await sha256(current) !== drawing.context.materials.textureSource.hashes[photo.id]) {
+          throw new Error(photo.name + ' changed during export. Check the set again.');
+        }
       }
-      doc.notes = 'Drawing set "' + set.name + '", revision ' + n + ', saved ' + date + ' from DOCUMENTS (' + set.sheets.length + ' sheet' + (set.sheets.length === 1 ? '' : 's') + ' at ' + dpi + ' dpi).';
-      rev.documentId = doc.id;
-      touch();
-      setStatus('Saved ' + name + ' to this property\'s documents (sheets at ' + dpi + ' dpi).');
-      renderLists(); renderInspector(); drawSheet();
+      staged = await stageDocument(new File([bytes], name, { type: 'application/pdf' }));
+      staged.notes = 'Drawing set "' + set.name + '", revision ' + n + ', issued ' + date + ' (' + set.sheets.length + ' sheets). ' + rev.note;
+      rev.documentId = staged.id;
+      const verify = data => {
+        if (!sameJson(drawing.baseline, drawingInputs(data, propertyId, setIdAtStart))) {
+          throw new Error('The drawing inputs or latest issue changed during export. Check the set and try again.');
+        }
+      };
+      const records = data => {
+        const property = data.properties.find(p => p.id === propertyId);
+        return { property, target: property?.docSets.find(s => s.id === setIdAtStart) };
+      };
+      issue = {
+        verify,
+        attach(data) {
+          const { property, target } = records(data);
+          target.revisions.push(rev); property.photos.push(staged);
+          return () => { target.revisions.pop(); property.photos.pop(); };
+        },
+        present(data) {
+          const { property, target } = records(data);
+          return target?.revisions.some(r => r.documentId === staged.id) && property.photos.some(p => p.id === staged.id);
+        },
+      };
+      if (diskWorkspace) await diskWorkspace.commitDrawingIssue(issue);
+      else await commitLocalDrawingIssue(localBaseline, data => { verify(data); return issue.attach(data); });
+      setStatus('Saved ' + name + ' to this property’s documents.');
+      if (el) { renderLists(); renderInspector(); drawSheet(); }
     } else {
-      const bytes = await setPdf(set, n => setStatus('Rendering sheet ' + n + ' of ' + set.sheets.length + ' at ' + dpi + ' dpi…'));
-      download(new Blob([bytes], { type: 'application/pdf' }), set.name + ' - ' + date + '.pdf');
-      setStatus('PDF downloaded (sheets at ' + dpi + ' dpi).');
+      const bytes = await setPdf(drawing, { date, draft: true, progress: n => setStatus('Rendering draft sheet ' + n + ' of ' + set.sheets.length + '…') });
+      download(new Blob([bytes], { type: 'application/pdf' }), set.name + ' - draft - ' + date + '.pdf');
+      setStatus('Draft PDF downloaded.');
     }
   } catch (e) {
-    console.error(e);
-    setStatus('The PDF could not be made: ' + (e.message || e));
+    if (staged && !issue?.present(ws.data)) await Promise.allSettled([deleteFile(staged.id), deleteThumb(staged.id)]);
+    setStatus('The PDF could not be made.\n' + (e.message || e));
   } finally {
+    exporting = false;
     if (el) renderToolbar();
   }
 }
 
-// Every sheet of a set into one PDF: the sheet at sheetDpi, the renders inside it at EXPORT_DPI.
-export async function setPdf(set, progress) {
+async function setPdf(drawing, { date, draft = false, progress }) {
+  const { property, set, schedules } = drawing;
   const paper = paperOf(set);
-  const pages = [];
-  const date = set.revisions.length ? set.revisions[set.revisions.length - 1].date : isoToday();
-  for (const [i, sheet] of set.sheets.entries()) {
-    progress && progress(i + 1);
-    const imgs = new Map();
-    for (const v of sheet.viewports) {
-      if (v.kind === 'schedule' || v.kind === 'text') continue;
-      const px = Math.round(v.w * EXPORT_DPI), py = Math.round(v.h * EXPORT_DPI);
-      try { imgs.set(v.id, { href: await imageHref(v, px, py, 'image/jpeg') }); }
-      catch (e) { imgs.set(v.id, { href: '', error: 'Not rendered: ' + (e.message || e) }); }
+  async function* pages() {
+    for (const [index, sheet] of set.sheets.entries()) {
+      progress(index + 1);
+      const imgs = new Map(), links = [];
+      for (const v of sheet.viewports) {
+        if (v.kind === 'schedule' || v.kind === 'text' || v.kind === 'plan' && !v.layers.model) continue;
+        const px = Math.round(v.w * EXPORT_DPI), py = Math.round(v.h * EXPORT_DPI);
+        try {
+          const href = await imageHref(v, px, py, 'image/jpeg', drawing);
+          if (!href || href === 'data:,') throw new Error('The view did not render.');
+          imgs.set(v.id, { href });
+        } catch (error) {
+          const message = 'Could not render ' + v.title + ' · ' + error.message;
+          if (!draft) throw new Error(sheet.number + ' · ' + message);
+          imgs.set(v.id, { error: message });
+        }
+      }
+      const svg = sheetSvg(property, set, sheet, imgs, { data: schedules, index, count: set.sheets.length, date, links, draft });
+      yield { svg, links, number: sheet.number,
+        drawings: sheet.viewports.filter(v => v.showTitle && v.number).map(v => ({ id: v.id, x: v.x * PT, y: v.y * PT })) };
     }
-    const svg = sheetSvg(prop, set, sheet, imgs, { screen: false, index: i, count: set.sheets.length, date });
-    const dpi = sheetDpi(paper), W = Math.round(paper.w * dpi), H = Math.round(paper.h * dpi);
-    const img = new Image();
-    img.decoding = 'async';
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-    try {
-      img.src = url;
-      await img.decode();
-    } finally { URL.revokeObjectURL(url); }
-    const c = document.createElement('canvas');
-    c.width = W; c.height = H;
-    const ctx = c.getContext('2d');
-    const refused = () => new Error('this browser could not draw sheet ' + (i + 1) + ' as a ' + W + ' x ' + H + ' pixel image (' + dpi + ' dpi)');
-    if (!ctx) throw refused();
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(img, 0, 0, W, H);
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
-    // A browser that cannot make an image this size hands back nothing: fail, never a blank page.
-    if (!blob || !blob.size) throw refused();
-    pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), px: [W, H], inches: [paper.w, paper.h] });
   }
-  return pdfFromJpegs(pages, { title: prop.name + ' - ' + set.name, date: new Date().toISOString() });
+  if (!set.sheets.length) throw new Error('Add a sheet to export.');
+  return drawingPdf({ title: property.name + ' - ' + set.name + (draft ? ' - Draft' : ''), date, size: [paper.w * PT, paper.h * PT], pages: pages() });
 }

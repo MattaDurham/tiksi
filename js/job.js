@@ -36,8 +36,8 @@ const LIMITS = { laborRate: [0, 1000], contingency: [0, 1], markup: [0, 3], taxR
 export const rootOf = p => (p && p.parentId && projectById(p.parentId)) || p || null;
 export const treeOf = root => root ? [root, ...ws.data.projects.filter(x => x.parentId === root.id)] : [];
 
-export function jobSettings(p) {
-  const root = rootOf(p), own = (root && root.job) || {};
+export function jobSettings(p, data = ws.data) {
+  const root = data.projects.find(x => x.id === p?.parentId) || p, own = root?.job || {};
   const out = { ...JOB_DEFAULTS };
   for (const k of Object.keys(JOB_DEFAULTS)) {
     const v = Number(own[k]);
@@ -45,7 +45,7 @@ export function jobSettings(p) {
   }
   // Who does the work: their hourly rate and their own times per task replace the job's rate and
   // the published times.
-  out.who = (own.who && installerById(own.who)) || null;
+  out.who = data.settings?.installers?.find(x => x.id === own.who) || null;
   if (out.who && Number.isFinite(Number(out.who.rate))) out.laborRate = Math.min(LIMITS.laborRate[1], Math.max(0, Number(out.who.rate)));
   return out;
 }

@@ -9,6 +9,7 @@ import { normaliseFixtures } from './fixtures.js';
 import { normaliseTrims } from './trims.js';
 import { normalisePieceProjects } from './project-pieces.js';
 import { normalizeDocSets } from './doc-sets.js';
+import { reserveOpeningMarks } from './opening-schedule.js';
 import { normalizeTags } from './tags.js';
 import { syncProgramTags } from './program-tags.js';
 import { normalizeSavedViews } from './saved-views.js';
@@ -72,7 +73,12 @@ export async function finishBrowserMigration({ clearFiles = true } = {}) {
   if (!legacyDeletion.done) await legacyDeletion.promise;
 }
 export function touch() {
-  if (ws.data) syncProgramTags(ws.data);
+  // Update model-derived data before observers redraw.
+  if (ws.data) {
+    syncProgramTags(ws.data);
+    const property = activeProperty();
+    if (property) reserveOpeningMarks(property);
+  }
   // Notify + debounced autosave.
   for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
   setSaveStatus('SAVING', true);
@@ -120,6 +126,7 @@ export function save(skipPlanQueue = false) {
     saveFailed = false;
     const t = new Date();
     setSaveStatus('SAVED ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'), false);
+    return true;
   } catch (e) {
     console.error('save failed', e);
     setSaveStatus('SAVE FAILED', true);
@@ -128,6 +135,31 @@ export function save(skipPlanQueue = false) {
     if (!saveFailed) alert('Autosave failed: browser storage is full. Use EXPORT to save your workspace now, then delete photos or scans to free space.');
     saveFailed = true;
   }
+}
+
+// Standalone-browser issues use the same local workspace save and keep a baseline across rendering.
+export function localDrawingBaseline(propertyId, setId) {
+  const target = data => data?.properties?.find(p => p.id === propertyId)?.docSets?.find(s => s.id === setId);
+  const saved = target(JSON.parse(localStorage.getItem(LS_KEY)));
+  if (saved && !sameJson(saved.revisions, target(ws.data)?.revisions)) {
+    throw new Error('The browser has a newer drawing issue. Reopen the set and check it again.');
+  }
+  if (!save()) throw new Error('Save the local workspace before issuing a drawing set.');
+  return localStorage.getItem(LS_KEY);
+}
+
+export async function commitLocalDrawingIssue(baseline, attach) {
+  const commit = () => {
+    if (localStorage.getItem(LS_KEY) !== baseline) throw new Error('The browser workspace changed. Reopen the set and check it again.');
+    const undo = attach(ws.data);
+    if (!save(true)) {
+      undo();
+      throw new Error('The drawing issue could not be saved in this browser.');
+    }
+    touch();
+  };
+  if (navigator.locks) return navigator.locks.request('tiksi.drawing-issue', commit);
+  commit();
 }
 
 // The localStorage copy of the workspace. Photo thumbnails are the only bulky per-record data
@@ -682,7 +714,12 @@ function sanitiseIds(d) {
   for (const m of d.materials) fix(m, 'mat');
   for (const pr of d.products) fix(pr, 'prod');
   for (const pr of d.projects) { fix(pr, 'proj'); for (const it of pr.items) fix(it, 'it'); }
-  if (renamed.size) remapIds(d, renamed);
+  if (renamed.size) {
+    remapIds(d, renamed);
+    for (const p of d.properties) if (p.openingMarks) {
+      p.openingMarks = Object.fromEntries(Object.entries(p.openingMarks).map(([id, mark]) => [renamed.get(id) || id, mark]));
+    }
+  }
 }
 
 // References are plain id strings wherever they sit (wall.material, opening.wallId,
@@ -859,6 +896,7 @@ function migrate(d) {
     }
   }
   sanitiseIds(d);
+  for (const p of d.properties) reserveOpeningMarks(p);
   fixParents(d);
   // A piece of the model may name the project (or subproject) it belongs to (project-pieces.js).
   normalisePieceProjects(d);
@@ -1022,13 +1060,15 @@ export function fmtFeetInches(m, opts) {
 }
 export function fmtLen(m, opts) {
   if (m == null || isNaN(m)) return '-';
-  if (units() === 'metric') return fmtMm(m);
-  return fmtFeetInches(m, opts);
+  const settings = opts?.settings;
+  if (!settings) return units() === 'metric' ? fmtMm(m) : fmtFeetInches(m, opts);
+  if (settings.units === 'metric') return fmtMm(m, MM_PRECISIONS.includes(settings.mmPrecision) ? settings.mmPrecision : 1);
+  return fmtFeetInches(m, { ...opts, den: opts.den || (INCH_PRECISIONS.includes(settings.inchPrecision) ? settings.inchPrecision : 16) });
 }
 
-export function fmtArea(m2) {
+export function fmtArea(m2, settings = ws.data.settings) {
   if (m2 == null || isNaN(m2)) return '-';
-  if (units() === 'metric') return (Math.round(m2 * 10) / 10) + ' m2';
+  if (settings.units === 'metric') return (Math.round(m2 * 10) / 10) + ' m2';
   return Math.round(m2 / M2_PER_SF).toLocaleString() + ' sf';
 }
 

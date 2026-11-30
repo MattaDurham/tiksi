@@ -22,7 +22,7 @@ async function pdfLib() {
 }
 const isPdf = (mime, name) => mime === 'application/pdf' || /\.pdf$/i.test(name || '');
 
-const docCache = new Map();   // id -> pdf.js document promise
+const docCache = new Map();   // id -> PDF.js loading task
 async function openPdf(id, buffer) {
   if (!docCache.has(id)) {
     const lib = await pdfLib();
@@ -31,14 +31,14 @@ async function openPdf(id, buffer) {
     // Fonts many spec sheets use without embedding them, character maps for non-Latin text, and
     // the decoders scanned drawings need (JPEG 2000, JBIG2) ship with Tiksi.
     docCache.set(id, lib.getDocument({ data, isEvalSupported: false, enableScripting: false,
-      standardFontDataUrl: base + 'standard_fonts/', cMapUrl: base + 'cmaps/', cMapPacked: true, wasmUrl: base + 'wasm/' }).promise);
-    while (docCache.size > 6) { const [k, v] = docCache.entries().next().value; docCache.delete(k); v.then(d => d.destroy()).catch(() => {}); }
+      standardFontDataUrl: base + 'standard_fonts/', cMapUrl: base + 'cmaps/', cMapPacked: true, wasmUrl: base + 'wasm/' }));
+    while (docCache.size > 6) { const [k, v] = docCache.entries().next().value; docCache.delete(k); v.destroy().catch(() => {}); }
   }
-  return docCache.get(id);
+  return docCache.get(id).promise;
 }
 
 // A canvas of one page with its long side `longPx` pixels, and the page's size in points.
-export async function renderPdfPage(id, page, longPx, buffer) {
+export async function renderPdfPage(id, page, longPx, buffer, followLinks = false) {
   const doc = await openPdf(id, buffer);
   const n = Math.max(1, Math.min(doc.numPages, page || 1));
   const pg = await doc.getPage(n);
@@ -50,7 +50,22 @@ export async function renderPdfPage(id, page, longPx, buffer) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
   await pg.render({ canvasContext: ctx, viewport: vp, canvas: c }).promise;
-  return { canvas: c, pageCount: doc.numPages, page: n, widthPt: base.width, heightPt: base.height };
+  const links = [];
+  if (followLinks) for (const annotation of await pg.getAnnotations()) {
+    if (!annotation.dest) continue;
+    try {
+      const dest = typeof annotation.dest === 'string' ? await doc.getDestination(annotation.dest) : annotation.dest;
+      if (!dest?.length) continue;
+      const to = (typeof dest[0] === 'number' ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
+      if (to < 1 || to > doc.numPages) continue;
+      const [x1, y1, x2, y2] = annotation.rect;
+      const [ax, ay] = base.convertToViewportPoint(x1, y1);
+      const [bx, by] = base.convertToViewportPoint(x2, y2);
+      links.push({ page: to, x: Math.min(ax, bx) / base.width, y: Math.min(ay, by) / base.height,
+        w: Math.abs(bx - ax) / base.width, h: Math.abs(by - ay) / base.height });
+    } catch { /* An unresolved annotation cannot navigate. */ }
+  }
+  return { canvas: c, pageCount: doc.numPages, page: n, widthPt: base.width, heightPt: base.height, links };
 }
 
 function thumbOf(canvasOrImg, w, h) {
@@ -65,8 +80,18 @@ function thumbOf(canvasOrImg, w, h) {
 
 // Add a PDF or an image as a document. Returns the new record (unpinned).
 // (Counted as work in progress from the first byte read: see work-in-progress.js.)
-export function addDocumentFromFile(prop, file) { return working(addDocument(prop, file)); }
-async function addDocument(prop, file) {
+export function addDocumentFromFile(prop, file) {
+  return working((async () => {
+    const doc = await stageDocument(file);
+    prop.photos = prop.photos || [];
+    prop.photos.push(doc);
+    touch();
+    return doc;
+  })());
+}
+
+// Write the bytes before adding a record. An issue links this record and its revision together.
+export async function stageDocument(file) {
   const buffer = await file.arrayBuffer();
   const name = file.name || 'Document';
   const id = uid('ph');
@@ -83,12 +108,8 @@ async function addDocument(prop, file) {
   }
   await putFile(id, buffer, { name, mime: rec.mime, kind: 'photo', original: true });
   try { await storeThumb(id, rec.thumb); } catch (e) { console.error('thumbnail store failed', e); }
-  const doc = Object.assign({ id, name, kind: 'document', original: true, byteLength: buffer.byteLength, createdAt: new Date().toISOString(),
+  return Object.assign({ id, name, kind: 'document', original: true, byteLength: buffer.byteLength, createdAt: new Date().toISOString(),
     notes: '', roomId: '', elementIds: [], itemIds: [], pin: null }, rec);
-  prop.photos = prop.photos || [];
-  prop.photos.push(doc);
-  touch();
-  return doc;
 }
 
 // The image to hang for a document: its current page at `longPx` (PDF), or the image itself.

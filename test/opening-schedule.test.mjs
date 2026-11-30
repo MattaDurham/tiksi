@@ -1,7 +1,7 @@
 // Opening schedule numbering, the rooms each opening joins, and size edits that must fit the wall.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openingSchedule, connectsLabel, resizeOpening } from '../js/opening-schedule.js';
+import { openingSchedule, connectsLabel, resizeOpening, reserveOpeningMarks, duplicateOpeningMarks, replaceDuplicateOpeningMark } from '../js/opening-schedule.js';
 import { GeometryHistory } from '../js/geometry-history.js';
 
 // Two storeys of a synthetic 6 x 4 m box. Ground: a partition at x = 3 makes two outlined rooms.
@@ -49,6 +49,30 @@ test('numbers do not move for size edits, list order or unrelated walls and room
   p.openings.push({ id: 'o-new', wallId: 'e', t: 0.5, type: 'door', width: 0.8, height: 2 });
   const after = numbers(p);
   assert.equal(after['o-front'], 'D1'); assert.equal(after['o-mid'], 'D2'); assert.equal(after['o-new'], 'D3'); assert.equal(after['o-up'], 'D4');
+});
+
+test('assigned marks survive insertion, copy, movement, deletion and re-opening', () => {
+  const p = house();
+  reserveOpeningMarks(p);
+  const original = p.openings.find(o => o.id === 'o-win1');
+  const initial = numbers(p);
+  original.t = 0.1;
+  p.openings.push({ ...original, id: 'o-copy', t: 0.85 });
+  reserveOpeningMarks(p);
+  assert.equal(numbers(p)['o-copy'], 'W3');
+  assert.equal(numbers(p)[original.id], initial[original.id]);
+  p.openings = p.openings.filter(o => o.id !== original.id);
+  p.openings.push({ ...original, id: 'o-new', t: 0.3 });
+  reserveOpeningMarks(p);
+  assert.equal(numbers(p)['o-new'], 'W4');
+  p.openings.push(original);
+  assert.equal(numbers(JSON.parse(JSON.stringify(p)))[original.id], initial[original.id]);
+  p.openingMarks['o-new'] = initial[original.id];
+  assert.deepEqual(duplicateOpeningMarks(p), [[initial[original.id], [original.id, 'o-new']]]);
+  p.docSets = [{ revisions: [{ openingMarks: { [original.id]: initial[original.id] } }] }];
+  assert.equal(replaceDuplicateOpeningMark(p, original.id), '', 'a mark from an issued set is protected');
+  assert.equal(replaceDuplicateOpeningMark(p, 'o-new'), 'W4');
+  assert.deepEqual(duplicateOpeningMarks(p), []);
 });
 
 test('each opening names the rooms it joins, inside first, or the outside', () => {

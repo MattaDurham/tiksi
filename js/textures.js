@@ -71,10 +71,10 @@ function finishEntry(entry, mat, N, col, nrm, orm, wrap) {
 }
 
 // ---------- photo pipeline ----------
-async function photoJob(mat, res, entry) {
+async function photoJob(mat, res, entry, source) {
   let bmp = null;
   try {
-    const bytes = mat.photoId ? await photoBytes(mat.photoId) : null;
+    const bytes = mat.photoId ? (source ? source.bytes.get(mat.photoId) : await photoBytes(mat.photoId)) : null;
     if (bytes) bmp = await createImageBitmap(new Blob([bytes]));
   } catch (e) { bmp = null; }
   if (entry.cancelled) { if (bmp && bmp.close) bmp.close(); return; }
@@ -276,10 +276,10 @@ const swatchPending = new Map();// swatchKey -> [cb]
 let clock = 0;
 
 function normRec(mat) { return (mat && typeof mat === 'object') ? mat : FALLBACK; }
-function texKey(mat, res) {
+function texKey(mat, res, source) {
   const t = tileOf(mat);
   return [mat.pattern || 'flat', mat.color, mat.accent || '', t[0], t[1], num(mat.roughness, 0.8), num(mat.metalness, 0),
-    mat.pattern === 'photo' ? (mat.photoId || '') : '', res, hintKey(mat)].join('|');
+    mat.pattern === 'photo' ? (mat.photoId || '') + (source ? '@' + source.hashes[mat.photoId] : '') : '', res, hintKey(mat)].join('|');
 }
 function hintKey(mat) { const h = hints(mat); return Object.keys(h).filter(k => h[k]).join(','); }
 function resFor(mat) {
@@ -305,14 +305,14 @@ function touchEntry(entry, transient) {
   if (!transient) entry.transient = false;
 }
 
-function ensureTextures(mat, res, transient) {
-  const key = texKey(mat, res);
+function ensureTextures(mat, res, transient, source) {
+  const key = texKey(mat, res, source);
   let entry = texCache.get(key);
   if (entry) { touchEntry(entry, transient); return entry; }
   entry = { key, res, status: 'pending', maps: null, albedo: null, waiters: [], lastUsed: ++clock, matKeys: new Set(), cancelled: false, transient: !!transient };
   texCache.set(key, entry);
   const snap = snapshot(mat);
-  if (snap.pattern === 'photo') photoJob(snap, res, entry);
+  if (snap.pattern === 'photo') photoJob(snap, res, entry, source);
   else startSynthesis(snap, res, entry);
   evictTextures();
   return entry;
@@ -411,7 +411,7 @@ function buildMaterial(mat, opts, res, key) {
   m.userData.cacheKey = key;
   m.userData.materialId = mat.id || '';
   if (hasMaps(mat)) {
-    const entry = ensureTextures(mat, res, opts.transient);
+    const entry = ensureTextures(mat, res, opts.transient, opts.textureSource);
     entry.matKeys.add(key);
     whenReady(entry, e => { if (!e.cancelled) applyMaps(m, mat, e); });
   }
@@ -420,13 +420,13 @@ function buildMaterial(mat, opts, res, key) {
 
 function materialForRes(mat, opts, res) {
   opts = opts || {};
-  const key = texKey(mat, res) + '#' + num(mat.normalScale, 1) + '|' +
+  const key = texKey(mat, res, opts.textureSource) + '#' + num(mat.normalScale, 1) + '|' +
     (opts.side != null ? opts.side : '') + '|' + (opts.transparent ? 1 : 0) + '|' + (opts.opacity != null ? opts.opacity : '');
   let m = matCache.get(key);
   if (m) {
     // A hit is a use too: without this the model's sets kept their creation-time stamp and were
     // the LRU's first victims whenever the library minted a few variants.
-    if (hasMaps(mat)) { const e = texCache.get(texKey(mat, res)); if (e) touchEntry(e, opts.transient); }
+    if (hasMaps(mat)) { const e = texCache.get(texKey(mat, res, opts.textureSource)); if (e) touchEntry(e, opts.transient); }
     return m;
   }
   m = buildMaterial(mat, opts, res, key);
@@ -445,7 +445,7 @@ export function materialFor(mat, opts) {
 export function whenMaterialReady(mat, cb, opts) {
   mat = normRec(mat);
   if (!hasMaps(mat)) { cb(); return; }
-  const entry = ensureTextures(mat, resFor(mat), opts && opts.transient);
+  const entry = ensureTextures(mat, resFor(mat), opts?.transient, opts?.textureSource);
   // Someone is waiting on this set: it goes to the front of the helper's queue, ahead of sets
   // that were only asked for.
   const at = helperQueue.findIndex(job => job.entry === entry);

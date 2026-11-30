@@ -133,6 +133,7 @@ export function normalizeViewport(v) {
     out.levelId = str(v.levelId);
     out.cut = fin(v.cut) ? clamp(num(v.cut), 0.05, 20) : 1.2;
     out.center = vec(v.center, 2) || [0, 0];
+    if (Array.isArray(v.callouts)) out.callouts = [...new Set(v.callouts.filter(id => typeof id === 'string' && ID_RE.test(id)))];
     const l = v.layers && typeof v.layers === 'object' ? v.layers : {};
     out.layers = { model: l.model !== false, dims: l.dims !== false, rooms: l.rooms !== false, numbers: l.numbers !== false };
   } else if (v.kind === 'section' || v.kind === 'elevation') {
@@ -185,9 +186,17 @@ export function normalizeSet(s) {
     name: str(s.name, 'Drawing set').slice(0, 120),
     paper: PAPERS.some(p => p.id === s.paper) ? s.paper : DEFAULT_PAPER,
     orientation: s.orientation === 'portrait' ? 'portrait' : 'landscape',
+    issueNote: str(s.issueNote).slice(0, 300),
     titleBlock: { client: str(tb.client).slice(0, 200), drawnBy: str(tb.drawnBy).slice(0, 120), notes: str(tb.notes).slice(0, 2000) },
     revisions: (Array.isArray(s.revisions) ? s.revisions : []).filter(r => r && fin(r.n)).map(r => ({
-      n: Math.round(num(r.n)), date: str(r.date).slice(0, 10), note: str(r.note).slice(0, 300), documentId: str(r.documentId) })),
+      n: Math.round(num(r.n)), date: str(r.date).slice(0, 10), note: str(r.note).slice(0, 300), documentId: str(r.documentId),
+      ...(Number.isSafeInteger(r.sourceRevision) && r.sourceRevision >= 0 ? { sourceRevision: r.sourceRevision } : {}),
+      ...(typeof r.sourceHash === 'string' && /^[a-f0-9]{64}$/.test(r.sourceHash) ? { sourceHash: r.sourceHash } : {}),
+      ...(typeof r.pdfHash === 'string' && /^[a-f0-9]{64}$/.test(r.pdfHash) ? { pdfHash: r.pdfHash } : {}),
+      ...(r.openingMarks && typeof r.openingMarks === 'object' ? { openingMarks: Object.fromEntries(Object.entries(r.openingMarks)
+        .filter(([id, mark]) => ID_RE.test(id) && typeof mark === 'string' && /^[DW][1-9][0-9]{0,8}$/.test(mark))) } : {}),
+      ...(Array.isArray(r.sheets) ? { sheets: r.sheets.filter(sh => sh && typeof sh.id === 'string').map(sh => ({ id: sh.id, number: str(sh.number) })) } : {}),
+    })),
     sheets,
   };
 }
@@ -200,6 +209,9 @@ export function normalizeDocSets(p) {
     seen.add(s.id);
     // Drawing numbers run across the set, as on a printed set: 1, 2, 3 ... in sheet order.
     numberViewports(s);
+    for (const sheet of s.sheets) for (const v of sheet.viewports) {
+      if (v.kind === 'plan') v.callouts = planCalloutIds(s, v);
+    }
   }
   return p.docSets;
 }
@@ -207,6 +219,22 @@ export function normalizeDocSets(p) {
 export function numberViewports(set) {
   let n = 0;
   for (const sh of set.sheets) for (const v of sh.viewports) v.number = v.showTitle && v.kind !== 'text' ? ++n : 0;
+}
+
+export function planCalloutIds(set, plan) {
+  return plan.callouts ?? set.sheets.flatMap(s => s.viewports.filter(v => v.kind === 'section' && v.showTitle).map(v => v.id));
+}
+
+export function drawingTarget(set, id) {
+  for (const sheet of set.sheets) {
+    const view = sheet.viewports.find(v => v.id === id);
+    if (view) return { sheet, view, label: view.showTitle && view.number ? view.number + '/' + sheet.number : '' };
+  }
+  return null;
+}
+
+export function planCallouts(set, plan) {
+  return planCalloutIds(set, plan).map(id => ({ id, ...drawingTarget(set, id) }));
 }
 
 // References to things that may have been deleted: a viewport keeps working, falling back to

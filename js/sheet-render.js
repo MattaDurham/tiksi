@@ -19,10 +19,15 @@ import { openingSchedule, openingFrame } from './opening-schedule.js';
 let renderer = null;
 const scene = new THREE.Scene();
 let built = null;          // { sig, group }
-const scanCache = new Map();   // scan id -> Promise<object|null>
+const scanCache = new Map();   // scan id -> { key, promise }
 const edgeCache = new WeakMap();   // geometry -> EdgesGeometry
 let lights = null;
 let busy = Promise.resolve();
+function drawingJob(run) {
+  const job = busy.then(run);
+  busy = job.catch(() => {});
+  return job;
+}
 
 function ensureRenderer() {
   if (renderer) return renderer;
@@ -50,18 +55,27 @@ function ensureRenderer() {
 const levelSignature = l => (l && l.plan && l.plan.img ? { ...l, plan: { ...l.plan, img: l.plan.img.length } } : l);
 export function geometrySignature(prop) {
   return JSON.stringify([prop.id, (prop.levels || []).map(levelSignature), prop.walls, prop.openings, prop.rooms, prop.fixtures, prop.trims, prop.wallHeight,
-    (prop.scans || []).map(s => [s.id, s.kind, s.pos, s.rot, s.rotY, s.scale, s.visible, s.flip, s.partOffsets || null])]);
+    (prop.scans || []).map(s => [s.id, s.assetRevision, s.kind, s.pos, s.rot, s.rotY, s.scale, s.visible, s.flip, s.partOffsets || null])]);
 }
 
-async function scanObject(scan) {
-  if (!scanCache.has(scan.id)) {
-    scanCache.set(scan.id, loadScanObject(scan, {}).then(obj => {
-      if (!obj) return null;
-      obj.traverse(o => { if (o.userData && (o.userData.pickBox || o.userData.helper)) o.visible = false; });
-      return obj;
-    }).catch(e => { console.error('drawing view: model failed to load', scan.name, e); return null; }));
-  }
-  return scanCache.get(scan.id);
+async function scanObject(scan, context) {
+  const key = JSON.stringify([scan.assetRevision, scan.materialBindings, context?.key]);
+  const existing = scanCache.get(scan.id);
+  if (existing?.key === key) return existing.promise;
+  existing?.promise.then(o => o && disposeScanObject(o), () => {});
+  const hooks = context ? { sourceBuffer: context.meshes.get(scan.id), materials: context.materials } : {};
+  if (context && !hooks.sourceBuffer) throw new Error('Missing model ' + scan.name + '.');
+  const promise = loadScanObject(scan, hooks).then(obj => {
+    if (!obj && context) throw new Error('Missing model ' + scan.name + '.');
+    obj?.traverse(o => { if (o.userData && (o.userData.pickBox || o.userData.helper)) o.visible = false; });
+    return obj;
+  }).catch(error => {
+    if (context) throw error;
+    console.error('drawing view: model failed to load', scan.name, error);
+    return null;
+  });
+  scanCache.set(scan.id, { key, promise });
+  return promise;
 }
 
 // What decides which parts a view shows: the tags, every assignment and the view's own overrides.
@@ -78,17 +92,19 @@ function applyViewTags(prop, group, overrides) {
 }
 
 // Build (or reuse) the model for this property: the traced plan plus visible mesh models.
-async function modelFor(prop) {
-  const sig = geometrySignature(prop);
+async function modelFor(prop, context) {
+  const sig = geometrySignature(prop) + (context?.key || '');
   if (built && built.sig === sig) return built.group;
-  if (built) { scene.remove(built.group); for (const c of [...built.group.children]) if (c.userData.planGroup) disposeBuilt(c); }
+  if (built) { scene.remove(built.group); for (const c of [...built.group.children]) if (c.userData.planGroup) disposeBuilt(c); built = null; }
   const group = new THREE.Group();
-  const plan = buildPropertyGroup(prop, {});
+  const plan = buildPropertyGroup(prop, { materials: context?.materials });
   plan.userData.planGroup = true;
   group.add(plan);
   for (const s of prop.scans || []) {
     if (s.visible === false || s.kind !== 'mesh') continue;
-    const obj = await scanObject(s);
+    let obj;
+    try { obj = await scanObject(s, context); }
+    catch (error) { disposeBuilt(plan); throw error; }
     if (!obj) continue;
     applyScanTransform(s, obj);
     // A model never opened in MODEL gets its tags here, the same way (tags-scene.js).
@@ -99,7 +115,7 @@ async function modelFor(prop) {
   }
   // Scans no longer in the property are dropped from the cache.
   const live = new Set((prop.scans || []).map(s => s.id));
-  for (const [id, p] of scanCache) if (!live.has(id)) { scanCache.delete(id); p.then(o => o && disposeScanObject(o)); }
+  for (const [id, entry] of scanCache) if (!live.has(id)) { scanCache.delete(id); entry.promise.then(o => o && disposeScanObject(o), () => {}); }
   built = { sig, group };
   scene.add(group);
   return group;
@@ -117,10 +133,12 @@ export function modelBox(group) {
   return box;
 }
 
-export async function modelBounds3d(prop) {
-  const g = await modelFor(prop);
-  g.updateMatrixWorld(true);
-  return modelBox(g);
+export function modelBounds3d(prop) {
+  return drawingJob(async () => {
+    const g = await modelFor(prop);
+    g.updateMatrixWorld(true);
+    return modelBox(g);
+  });
 }
 
 const white = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -206,16 +224,14 @@ async function settled(deadlineMs = 15000) {
 }
 
 // A viewport's model image at `width` x `height` pixels (a canvas), or null when it has no model view.
-export function renderViewport(prop, v, width, height) {
-  const job = busy.then(() => renderNow(prop, v, Math.max(16, Math.round(width)), Math.max(16, Math.round(height))));
-  busy = job.catch(() => {});
-  return job;
+export function renderViewport(prop, v, width, height, context) {
+  return drawingJob(() => renderNow(prop, v, Math.max(16, Math.round(width)), Math.max(16, Math.round(height)), context));
 }
 
-async function renderNow(prop, v, width, height) {
+async function renderNow(prop, v, width, height, context) {
   if (!['plan', 'section', 'elevation', 'view3d'].includes(v.kind)) return null;
   if (v.kind === 'plan' && v.layers && !v.layers.model) return null;
-  const group = await modelFor(prop);
+  const group = await modelFor(prop, context);
   await settled();
   applyViewTags(prop, group, v.tags || null);
   group.updateMatrixWorld(true);
@@ -285,7 +301,7 @@ function planMap(v) {
 const n3 = x => Math.round(x * 100) / 100;
 
 // SVG markup (no outer <svg>) for a plan viewport in viewport points (0..w*72, 0..h*72).
-export function planVectorSvg(prop, v) {
+export function planVectorSvg(prop, v, settings) {
   const lvl = (prop.levels || []).find(l => l.id === v.levelId) || (prop.levels || [])[0];
   if (!lvl) return '';
   const m = planMap(v);
@@ -349,7 +365,7 @@ export function planVectorSvg(prop, v) {
       if (ang > 90) ang -= 180; if (ang <= -90) ang += 180;
       const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       out.push(`<line x1="${n3(x1)}" y1="${n3(y1)}" x2="${n3(x2)}" y2="${n3(y2)}" stroke="#333" stroke-width="0.4"/>`, tick(x1, y1), tick(x2, y2),
-        `<text x="${n3(mx)}" y="${n3(my - 2)}" transform="rotate(${n3(ang)} ${n3(mx)} ${n3(my)})" text-anchor="middle" font-size="6.5" font-family="Helvetica, Arial, sans-serif" fill="#222">${escapeHtml(fmtLen(L))}</text>`);
+        `<text x="${n3(mx)}" y="${n3(my - 2)}" transform="rotate(${n3(ang)} ${n3(mx)} ${n3(my)})" text-anchor="middle" font-size="6.5" font-family="Helvetica, Arial, sans-serif" fill="#222">${escapeHtml(fmtLen(L, { settings }))}</text>`);
     }
   }
   // Door and window numbers: each opening's mark from the door and window schedule (D1, W1...),
@@ -370,7 +386,7 @@ export function planVectorSvg(prop, v) {
       const { x: cx, y: cy } = roomInteriorPoint(r.pts);
       const x = m.X(cx), y = m.Y(cy);
       out.push(`<text x="${n3(x)}" y="${n3(y)}" text-anchor="middle" font-size="7.5" font-weight="700" font-family="Helvetica, Arial, sans-serif" fill="#111" stroke="#fff" stroke-width="2.4" paint-order="stroke">${escapeHtml((r.name || 'Room').toUpperCase())}</text>`,
-        `<text x="${n3(x)}" y="${n3(y + 9)}" text-anchor="middle" font-size="6.5" font-family="Helvetica, Arial, sans-serif" fill="#333" stroke="#fff" stroke-width="2.4" paint-order="stroke">${escapeHtml(fmtArea(Math.abs(polyArea(r.pts))))}</text>`);
+        `<text x="${n3(x)}" y="${n3(y + 9)}" text-anchor="middle" font-size="6.5" font-family="Helvetica, Arial, sans-serif" fill="#333" stroke="#fff" stroke-width="2.4" paint-order="stroke">${escapeHtml(fmtArea(Math.abs(polyArea(r.pts)), settings))}</text>`);
     }
   }
   return out.join('');
@@ -378,28 +394,38 @@ export function planVectorSvg(prop, v) {
 
 // Section and elevation marks on a plan: the cut line with arrows toward the look direction
 // and the drawing number of the view they belong to.
-export function planMarksSvg(v, others) {
+export function planMarksSvg(v, targets, links) {
   const m = planMap(v);
   const out = [];
-  for (const o of others) {
-    if (o.kind !== 'section') continue;
+  for (const target of targets) {
+    const o = target.view;
+    if (o?.kind !== 'section') continue;
+    const label = target.label || '?';
+    const width = Math.max(14, label.length * 4 + 8);
     const f = lineFrame(o);
     const [ax, ay, bx, by] = o.line;
     const x1 = m.X(ax), y1 = m.Y(ay), x2 = m.X(bx), y2 = m.Y(by);
     out.push(`<line x1="${n3(x1)}" y1="${n3(y1)}" x2="${n3(x2)}" y2="${n3(y2)}" stroke="#b3261e" stroke-width="0.8" stroke-dasharray="7 2 1.5 2"/>`);
     for (const [x, y] of [[x1, y1], [x2, y2]]) {
       const tx = x + f.nx * 10, ty = y + f.ny * 10;
-      out.push(`<circle cx="${n3(x)}" cy="${n3(y)}" r="6" fill="#fff" stroke="#b3261e" stroke-width="0.8"/>`,
-        `<path d="M ${n3(x + f.ny * 4)} ${n3(y - f.nx * 4)} L ${n3(tx)} ${n3(ty)} L ${n3(x - f.ny * 4)} ${n3(y + f.nx * 4)} Z" fill="#b3261e"/>`,
-        `<text x="${n3(x)}" y="${n3(y + 2.4)}" text-anchor="middle" font-size="6.5" font-weight="700" font-family="Helvetica, Arial, sans-serif" fill="#b3261e">${o.number || ''}</text>`);
+      const left = x - width / 2, top = y - 6;
+      out.push(`<path d="M ${n3(x + f.ny * 4)} ${n3(y - f.nx * 4)} L ${n3(tx)} ${n3(ty)} L ${n3(x - f.ny * 4)} ${n3(y + f.nx * 4)} Z" fill="#b3261e"/>`,
+        `<rect x="${n3(left)}" y="${n3(top)}" width="${width}" height="12" rx="3" fill="#fff" stroke="#b3261e" stroke-width="0.8"/>`,
+        `<text x="${n3(x)}" y="${n3(y + 2.4)}" text-anchor="middle" font-size="6.5" font-weight="700" fill="#b3261e">${escapeHtml(label)}</text>`);
+      const x1 = Math.max(0, left), y1 = Math.max(0, top), x2 = Math.min(v.w * 72, left + width), y2 = Math.min(v.h * 72, top + 12);
+      if (target.label && x2 > x1 && y2 > y1) links?.push({ targetId: o.id, label, x: x1 + v.x * 72, y: y1 + v.y * 72, w: x2 - x1, h: y2 - y1 });
     }
   }
   return out.join('');
 }
 
 export function releaseRenderer() {
+  drawingJob(resetDrawingRenderer);
+}
+
+function resetDrawingRenderer() {
   if (built) { scene.remove(built.group); for (const c of built.group.children) if (c.userData.planGroup) disposeBuilt(c); built = null; }
-  for (const p of scanCache.values()) p.then(o => o && disposeScanObject(o));
+  for (const entry of scanCache.values()) entry.promise.then(o => o && disposeScanObject(o), () => {});
   scanCache.clear();
   if (renderer) { renderer.dispose(); renderer.forceContextLoss(); renderer = null; scene.remove(lights); lights = null; }
 }
