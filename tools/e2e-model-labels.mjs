@@ -191,7 +191,7 @@ try {
   await page.locator('.inspector [data-face-wall]').first().click();
   await waitUntil(async () => (await heading.innerText()) === 'WALL', 'THE WALL BEHIND opens the wall');
   const stat = label => page.locator('.inspector .stat-line', { has: page.locator('span', { hasText: new RegExp('^' + label + '$') }) }).locator('b');
-  assert.equal(await stat('Length').innerText(), '16\'-0"', 'the front wall, 16\'-0" long');
+  assert.equal(await stat('Layout axis length').innerText(), '16\'-0"', 'the front wall, 16\'-0" long');
   assert.equal(await stat('Thickness').innerText(), await page.evaluate(() => window.testStore.fmtLen(0.15)), 'its thickness is a read-only line');
   assert.equal(await stat('Height').count(), 1, 'so is its height');
   assert.equal(await page.locator('.inspector input[data-th], .inspector .field:has(> label:text-is("Thickness")) input').count(), 0, 'no thickness to type');
