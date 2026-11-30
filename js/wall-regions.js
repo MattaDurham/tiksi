@@ -24,9 +24,10 @@
 //
 // Pure plan maths, no three.js and no workspace state.
 
-import { wallFrame, wallEnds } from './wall-joins.js';
+import { wallFrame } from './wall-joins.js';
+import { trimFaceContext, trimLayoutOnFace } from './trim-face.js';
 import { wallFaceMaterialIds, wallInteriorMaterialId } from './wall-solids.js';
-import { trimLayout, trimStyle, openingBlocks } from './trims.js';
+import { trimStyle, openingBlocks } from './trims.js';
 
 const EPS = 1e-6;
 const SNAP = 1e-5;        // m: edges this close are one grid line
@@ -85,8 +86,9 @@ const inside = (r, x, y) => x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1;
 //     finish   the material id its mark gives it, or null for the face's own finish
 //   rest     hidden wall that belongs to no region (drawn in the face's own finish)
 //   at       the region at a point of a wall side, or null
-export function faceRegions(face, { walls = [], openings = [], trims = [], heightOf } = {}) {
+export function faceRegions(face, { walls = [], openings = [], trims = [], heightOf, trimFace } = {}) {
   const byId = new Map(walls.map(w => [w.id, w]));
+  const faceOf = trimFace || trimFaceContext({ walls, openings, trims, heightOf });
   const parts = [];
   let total = 0, top = 0;
   for (const [k, p] of (face.parts || []).entries()) {
@@ -125,13 +127,11 @@ export function faceRegions(face, { walls = [], openings = [], trims = [], heigh
       const r = clip(part, { s0: b.x0, s1: b.x1, v0: b.y0, v1: b.y1 });
       if (r) { covers.push({ ...r, casing: true }); edges.push(r.x0, r.x1); }
     }
-    const ends = wallEnds(wall, walls, 0);
-    const faceEnds = { L, H, x0: p.side > 0 ? ends.a.pos : ends.a.neg, x1: p.side > 0 ? ends.b.pos : ends.b.neg };
     for (const t of trims) {
       if (t.wallId !== wall.id || (t.side === -1 ? -1 : 1) !== p.side) continue;
       const how = trimDivides(t);
       if (!how) continue;
-      const lay = trimLayout(t, wall, openings, faceEnds);
+      const lay = trimLayoutOnFace(t,wall,openings,faceOf);
       if (how === 'run') {
         for (const piece of lay.parts) {
           if (piece.kind !== 'run') continue;

@@ -273,6 +273,7 @@ try {
   check(Math.hypot(after[0] - before[0], after[2] - before[2]) > 0.3 && Math.abs(after[1] - before[1]) < 1e-6, 'a double-click on the floor goes there at eye height');
   check((await viewer(desk, (v) => v.walkSolidState(v.cameraState().position[0], v.cameraState().position[2]))).clear, 'and ends where a body stands clear of the walls');
 
+  await desk.context().close();
   console.log('\n[phone] the phone layout: the three-line button and the client\'s panel');
   const phone = await open(await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }));
   check(await phone.evaluate(() => document.documentElement.classList.contains('phone')), 'the phone layout');
@@ -298,11 +299,12 @@ try {
   const p2 = await viewer(phone, (v) => v.cameraState().position);
   check(Math.hypot(p2[0] - p0[0], p2[2] - p0[2]) > 0.3, 'a double tap on the floor goes there');
 
+  await phone.context().close();
   console.log('\n[MODEL] a wall\'s trim grouped as a subproject moves as one');
   const edit = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
   edit.on('pageerror', e => errors.push(e.message));
   edit.on('dialog', d => d.accept());
-  await edit.goto(url + '/#/model');
+  await edit.goto(url + '/#/estimate');
   await edit.waitForSelector('#btn-file', { state: 'attached' });
   await edit.evaluate(async d => { const s = await import('/js/store.js'); s.replaceWorkspace(d); }, data);
   await edit.goto(url + '/#/model?select=w-s');

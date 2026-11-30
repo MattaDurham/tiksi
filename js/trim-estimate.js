@@ -109,11 +109,11 @@ export function trimPieces({ prop, projects = [], design, include = null }) {
   const roomById = Object.fromEntries((prop.rooms || []).map(r => [r.id, r]));
   const pieces = [], faces = new Map(), skipped = [];
   const end = (atFaceEnd, faceEnd, wallEnd, mitre) => {
-    if (!atFaceEnd) return 'square';
+    if (!atFaceEnd || !mitre) return 'square';
     const over = wallEnd === 0 ? -faceEnd : faceEnd - wallEnd;
     if (over > 1e-3) return 'outside corner';
     if (over < -1e-3) return 'inside corner';
-    return mitre ? 'corner' : 'square';
+    return 'corner';
   };
   const faceName = n => String(n || '').split(':')[0].trim();
   for (const t of prop.trims || []) {

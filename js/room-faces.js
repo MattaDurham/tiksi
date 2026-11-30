@@ -106,14 +106,14 @@ function groupsAlongWalls(parts) {
 function compass(dx, dy) { return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : (dy > 0 ? 'south' : 'north'); }
 
 // One level's faces. `heightOf(wall)` is the wall's height (defaults to wall.height or 2.44 m).
-export function roomFaces({ walls = [], rooms = [], openings = [], heightOf } = {}) {
+export function roomFaces({ walls = [], rooms = [], openings = [], heightOf, surfaces } = {}) {
   const H = w => (heightOf ? heightOf(w) : w.height) || 2.44;
   const byWall = new Map();
   for (const o of openings) {
     if (!byWall.has(o.wallId)) byWall.set(o.wallId, []);
     byWall.get(o.wallId).push(o);
   }
-  const parts = wallSurfaces(walls, byWall, H).flatMap(surface => {
+  const parts = (surfaces || wallSurfaces(walls, byWall, H)).flatMap(surface => {
     const { wall, f, edge, H: height, open, cells } = surface;
     const scale = edge.length / (edge.s1 - edge.s0);
     return splitByRoom(surface, rooms).map(({ s0, s1, front }) => {
@@ -135,9 +135,13 @@ export function roomFaces({ walls = [], rooms = [], openings = [], heightOf } = 
     const anchor = g.find(p => typeof p.side === 'number' && p.length > SMALL_STEP) || first;
     const length = g.reduce((n, p) => n + p.length, 0);
     const holes = [];
-    let gross = 0, baseboard = 0;
+    let gross = 0, net = 0, baseboard = 0;
     for (const p of g) {
-      gross += p.open.reduce((n, r) => n + (r.s1 - r.s0) * p.scale * (r.v1 - r.v0), 0);
+      const area = cells => cells.reduce((n, r) => n + (r.s1 - r.s0) * p.scale * (r.v1 - r.v0), 0);
+      p.gross = area(p.open);
+      p.net = area(p.cells);
+      gross += p.gross;
+      net += p.net;
       baseboard += p.cells.filter(r => r.v0 === 0).reduce((n, r) => n + (r.s1 - r.s0) * p.scale, 0);
       if (typeof p.side !== 'number') continue;
       for (const { s0, s1, o } of openingSpans(p.wall, byWall.get(p.wallId) || [], p.L)) {
@@ -149,7 +153,7 @@ export function roomFaces({ walls = [], rooms = [], openings = [], heightOf } = 
         if (area > 0) holes.push({ id: o.id, type: o.type === 'window' ? 'window' : 'door', wallId: p.wallId, width, area });
       }
     }
-    const openingArea = holes.reduce((n, h) => n + h.area, 0);
+    const openingArea = Math.max(0, gross - net);
     const room = first.front.room;
     const kind = room ? 'room' : first.front.key;     // 'room' | 'outside' | 'none'
     // A room's wall is named by where it stands in the room (the kitchen's north wall faces
@@ -162,9 +166,10 @@ export function roomFaces({ walls = [], rooms = [], openings = [], heightOf } = 
       normal: anchor.N.slice(), a: first.p0.slice(), b: last.p1.slice(), height,
       parts: g.map(p => ({
         wallId: p.wallId, side: p.side, s0: p.s0, s1: p.s1, reverse: p.reverse, scale: p.scale, edge: p.edge, cells: p.cells,
+        length: p.length, gross: p.gross, net: p.net,
         ...(p !== anchor && (p.edge || !parallel(p, anchor)) && { finishFrom: { wallId: anchor.wallId, side: anchor.side } }),
       })),
-      length, gross, net: gross - openingArea, openings: holes, openingArea,
+      length, gross, net, openings: holes, openingArea,
       baseboard,
     };
   });
@@ -175,4 +180,12 @@ export function faceTotals(faces) {
   const sum = k => faces.reduce((n, f) => n + f[k], 0);
   return { count: faces.length, length: sum('length'), gross: sum('gross'), net: sum('net'), baseboard: sum('baseboard'),
     openings: new Set(faces.flatMap(f => f.openings.map(o => f.id + '|' + o.id))).size };
+}
+
+
+// A wall record can back several room faces. Count just the exposed patches
+// of the requested side, even where a face also spans other wall records.
+export function wallSideTotals(faces, wallId, side) {
+  const parts = faces.flatMap(f => f.parts).filter(p => p.wallId === wallId && p.side === side);
+  return { length:parts.reduce((n,p) => n + p.length,0), net:parts.reduce((n,p) => n + p.net,0) };
 }

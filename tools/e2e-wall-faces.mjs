@@ -81,7 +81,7 @@ try {
     return { x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height };
   }, p);
   const goTo = async id => {
-    await page.evaluate(id => document.querySelector(`[data-view-go="${id}"]`).click(), id);
+    await page.evaluate(id => document.querySelector(`[data-view-tab="${id}"]`).click(), id);
     await page.waitForTimeout(900); await idle();
   };
   const clickAt = async p => { const q = await screenOf(p); await page.mouse.click(q.x, q.y); };
@@ -112,6 +112,14 @@ try {
   assert.equal(await stat('Area, net'), west.net);
   assert.equal(await stat('Baseboard length'), west.baseboard);
   ok('a click selects the kitchen\'s west wall face: ' + west.length + ', ' + west.gross);
+  await page.locator('.inspector [data-face-wall="w"]').click();
+  assert.equal(await heading.textContent(), 'WALL');
+  const takeoff = await page.locator('.inspector [data-wall-side-takeoff="1"] b').textContent();
+  assert.equal(takeoff, west.length + ' · ' + west.net);
+  await clickAt([0.08, 1.2, 2.6]);
+  await waitUntil(async () => (await heading.textContent()) === 'WALL FACE', 'return to the exposed face');
+  ok('the wall record uses the same exposed length and area as its finish face');
+
 
   // ---------- several ----------
   await goTo('v-east');

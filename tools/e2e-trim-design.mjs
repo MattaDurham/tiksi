@@ -131,7 +131,7 @@ try {
   await page.locator('#rail [data-view=model]').click();
   await canvas.waitFor();
   await idle();
-  await page.evaluate(() => document.querySelector('[data-view-go="v-south"]').click());
+  await page.evaluate(() => document.querySelector('[data-view-tab="v-south"]').click());
   await page.waitForTimeout(900); await idle();
 
   // ---------- reach ----------
@@ -341,7 +341,7 @@ try {
   await page.locator('.pf-win .tc-card').first().waitFor();
   assert.match(await page.evaluate(() => location.hash), /^#\/model/, 'FLOAT goes to MODEL');
   await canvas.waitFor(); await idle();
-  await page.evaluate(() => document.querySelector('[data-view-go="v-south"]').click());
+  await page.evaluate(() => document.querySelector('[data-view-tab="v-south"]').click());
   await page.waitForTimeout(900); await idle();
   ok('PRODUCTS > TRIM CATALOG shows ' + cards + ' drawn cards; FLOAT keeps it over MODEL');
   // A rail card dropped on the chair rail dropdown swaps the room's rails.
@@ -386,13 +386,13 @@ try {
   assert.equal(await page.locator('.pf-win').count(), 0, 'DOCK puts PRODUCTS back in its tab');
   await page.locator('#rail [data-view=model]').click();
   await canvas.waitFor(); await idle();
-  await page.evaluate(() => document.querySelector('[data-view-go="v-south"]').click());
+  await page.evaluate(() => document.querySelector('[data-view-tab="v-south"]').click());
   await page.waitForTimeout(900); await idle();
   ok('DOCK puts PRODUCTS back in its tab at TRIM CATALOG');
 
   // ---------- battens ----------
   await page.keyboard.press('Escape');
-  await page.evaluate(() => document.querySelector('[data-view-go="v-east"]').click());
+  await page.evaluate(() => document.querySelector('[data-view-tab="v-east"]').click());
   await page.waitForTimeout(900); await idle();
   const BB = 'batten-study-e';
   let bays = await boxesOf(BB);
@@ -423,7 +423,7 @@ try {
     s.touch();
   });
   await page.waitForTimeout(600); await idle();
-  await page.evaluate(() => document.querySelector('[data-view-go="v-east"]').click());
+  await page.evaluate(() => document.querySelector('[data-view-tab="v-east"]').click());
   await page.waitForTimeout(900); await idle();
   const partsOf = id => page.evaluate(async id => {
     const s = window.testStore, p = s.activeProperty(), D = await import('/js/trim-design.js');

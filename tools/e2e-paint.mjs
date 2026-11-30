@@ -115,8 +115,8 @@ try {
   await idle();
   const goTo = async id => {
     await idle();
-    await page.locator(`[data-view-go="${id}"]`).first().waitFor({ state: 'attached' });
-    await page.evaluate(id => document.querySelector(`[data-view-go="${id}"]`).click(), id);
+    await page.locator(`[data-view-tab="${id}"]`).first().waitFor({ state: 'attached' });
+    await page.evaluate(id => document.querySelector(`[data-view-tab="${id}"]`).click(), id);
     await page.waitForTimeout(900); await idle();
   };
   await goTo('v-west');
