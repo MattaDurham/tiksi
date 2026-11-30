@@ -347,8 +347,14 @@ try {
   check(await matrix.locator('tr').filter({ hasText: 'Study' }).count() === 1, 'the same room appears once across the two project column groups');
   check((await matrix.textContent()).includes('$50.00'), 'the casing material cost prints on the shared room row');
   check(await page.locator('.jd-list input, .jd-list select').count() === 0, 'Documents labels the current selection without controls');
+  await page.click('[data-print]');
+  const print = page.locator('#print-root .sm-comparison');
+  check(!(await print.locator('thead th').allTextContents()).some(label => /hours/i.test(label)), 'the printed estimate omits hours');
+  check(await print.locator('th[scope="colgroup"][colspan="2"]').count() === 2, 'each printed project groups its materials and labor columns');
+  check(await print.locator('thead th').last().textContent() === 'Labor', 'the printed financial columns are preserved');
+  check(await page.locator('.jd-paper').getByRole('columnheader', { name: 'Additional hours' }).count() === 1, 'Documents keeps review hours on screen');
   await page.click('[data-doc="proposal"]');
-  await page.getByText('Fit casing', { exact: false }).waitFor();
+  await page.locator('.jd-paper .pp').getByText('Fit casing', { exact: false }).waitFor();
   await page.goto(url + '/#/schedule?program');
   await page.locator('.sc .es-nav [data-sel="p-casing"]').uncheck();
   await page.goto(url + '/#/documents?job');

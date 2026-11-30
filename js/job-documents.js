@@ -83,9 +83,9 @@ function byRoom(selected) {
 function currentSelection() {
   return selectedDocumentJobs(propertyProjects(), ws.data.settings.programStart || isoToday());
 }
-function docHtml(selection, prop) {
+function docHtml(selection, prop, options) {
   if (docId === 'proposal') return proposalHtml(selection, prop);
-  if (docId === 'summary') return summaryHtml(selection, prop);
+  if (docId === 'summary') return summaryHtml(selection, prop, options);
   const books = selection.groups.flatMap(job => {
     const t = trimForBook(job.root, p => p.selected);
     return t ? [trimPackageHtml(t, { title: prop ? prop.name : job.root.name, propertyName: prop ? prop.name : '',
@@ -129,7 +129,7 @@ function render() {
     </aside></div>`;
   paper();
   el.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { docId = b.dataset.doc; render(); });
-  el.querySelector('[data-print]').onclick = () => { const chosen = currentSelection(); if (!chosen) return render(); const d = docHtml(chosen, activeProperty()); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
+  el.querySelector('[data-print]').onclick = () => { const chosen = currentSelection(); if (!chosen) return render(); const d = docHtml(chosen, activeProperty(), { print: true }); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
   el.querySelectorAll('[data-biz]').forEach(i => i.onchange = () => { ws.data.settings.business = { ...(ws.data.settings.business || {}), [i.dataset.biz]: i.value.trim() }; touch(); paper(); });
   el.querySelectorAll('[data-prop]').forEach(i => i.onchange = () => {
     const k = i.dataset.prop; let v = i.value;
@@ -201,14 +201,19 @@ export function proposalHtml(job, prop) {
 const displayHours = n => n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 const cents = v => (v < -0.005 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pctOf = v => +(v * 100).toFixed(3) + '%';
-export function summaryHtml(job, prop) {
+export function summaryHtml(job, prop, { print = false } = {}) {
   const root = job.root, s = job.settings, B = ws.data.settings.business || {};
   const standalone = !job.groups;
   const groups = job.groups || [job];
   const rooms = byRoom({ groups });
   const items = job.itemCost.likely;
-  const cells = part => part ? `<td class="r">${cents(part.materials)}</td><td class="r">${displayHours(part.hours.likely)}</td><td class="r">${cents(part.labor.likely)}</td>`
-    : '<td class="r">—</td><td class="r">—</td><td class="r">—</td>';
+  const groupColumns = print ? 2 : 3;
+  const cells = part => {
+    const money = n => part ? cents(n) : '—';
+    return `<td class="r sm-col-start">${money(part?.materials)}</td>`
+      + (print ? '' : `<td class="r">${part ? displayHours(part.hours.likely) : '—'}</td>`)
+      + `<td class="r">${money(part?.labor.likely)}</td>`;
+  };
   const hoursTitle = i => i === 0 ? 'Hours' : 'Additional hours';
   const comparison = [];
   for (let first = 0; first < groups.length; first += 3) {
@@ -217,23 +222,27 @@ export function summaryHtml(job, prop) {
     const subtotal = rooms.map(r => {
       const parts = r.parts.slice(first, first + 3);
       if (!withTotal && !parts.some(p => p.length)) return '';
-      return `<tr><th scope="row">${esc(r.name)}</th>${parts.map(p => cells(p.length && jobAmounts(p))).join('')}${withTotal ? `<td class="r">${cents(jobAmounts(r.parts.flat()).price.likely)}</td>` : ''}</tr>`;
+      return `<tr><th scope="row">${esc(r.name)}</th>${parts.map(p => cells(p.length ? jobAmounts(p) : null)).join('')}${withTotal ? `<td class="r sm-room-total">${cents(jobAmounts(r.parts.flat()).price.likely)}</td>` : ''}</tr>`;
     }).join('');
-    comparison.push(`<table class="sm-t sm-comparison"><thead>
-      ${groups.length > 1 ? `<tr><th rowspan="2" scope="col">Room</th>${slice.map(g => `<th class="sm-group" scope="colgroup" colspan="3">${esc(g.root.name)}</th>`).join('')}${withTotal ? '<th class="r" rowspan="2" scope="col">Total</th>' : ''}</tr>` : ''}
-      <tr>${groups.length === 1 ? '<th scope="col">Room</th>' : ''}${slice.map((_,i) => `<th class="r">Materials</th><th class="r">${hoursTitle(first+i)}</th><th class="r">Labor</th>`).join('')}</tr>
+    comparison.push(`<table class="sm-t sm-comparison">
+      <colgroup class="sm-room-name"><col></colgroup>${slice.map(() => `<colgroup span="${groupColumns}"></colgroup>`).join('')}
+      ${withTotal ? '<colgroup class="sm-total-column"><col></colgroup>' : ''}
+      <thead>
+      ${groups.length > 1 ? `<tr><th rowspan="2" scope="col">Room</th>${slice.map(g => `<th class="sm-group sm-col-start" scope="colgroup" colspan="${groupColumns}">${esc(g.root.name)}</th>`).join('')}${withTotal ? '<th class="r sm-room-total" rowspan="2" scope="col">Room total</th>' : ''}</tr>` : ''}
+      <tr>${groups.length === 1 ? '<th scope="col">Room</th>' : ''}${slice.map((_, i) =>
+        `<th class="r sm-col-start" scope="col">Materials</th>${print ? '' : `<th class="r" scope="col">${hoursTitle(first + i)}</th>`}<th class="r" scope="col">Labor</th>`).join('')}</tr>
       </thead><tbody>${subtotal}</tbody>
-      <tfoot><tr><th scope="row">Project subtotal</th>${slice.map(cells).join('')}${withTotal ? `<td class="r">${cents(job.price.likely)}</td>` : ''}</tr></tfoot></table>`);
+      <tfoot><tr><th scope="row">Project subtotal</th>${slice.map(cells).join('')}${withTotal ? `<td class="r sm-room-total">${cents(job.price.likely)}</td>` : ''}</tr></tfoot></table>`);
   }
   const line = (label, v, cls = '') => `<tr class="${cls}"><td>${label}</td><td class="r">${cents(v)}</td></tr>`;
   const date = new Date(isoToday() + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  const html = `<div class="sm"><section class="sm-page">
-    ${B.name ? `<div class="sm-biz">${esc(B.name)}</div>` : ''}<div class="sm-k">${esc(prop ? prop.name || '' : '')}</div><h1>${esc(root.name || 'Estimate')}</h1><div class="sm-sub">Estimate · ${esc(date)}</div>
+  const html = `<div class="sm${print ? ' sm-print' : ''}"><section class="sm-page">
+    ${B.name ? `<div class="sm-biz">${esc(B.name)}</div>` : ''}<div class="sm-k">${esc(prop ? prop.name || '' : '')}</div><h1>${esc(print && groups.length > 1 ? 'Combined estimate' : root.name || 'Estimate')}</h1><div class="sm-sub">${print ? '' : 'Estimate · '}${esc(date)}</div>
     ${comparison.join('')}
-    ${groups.length > 1 ? '<p class="sm-note sm-hours-note">Additional hours are the estimated labor for each project shown beside the first. Labor is shown before discount. Room totals include discount and tax.</p>' : ''}
+    ${groups.length > 1 ? `<p class="sm-note sm-hours-note">${print ? '' : 'Additional hours are the estimated labor for each project shown beside the first. '}Labor is shown before discount. Room totals include discount and tax.</p>` : ''}
     <h2>Summary</h2>
     <table class="sm-t sm-sum"><tbody>
-      ${line('Materials', job.materials)}<tr><td>Labor hours</td><td class="r">${displayHours(job.hours.likely)}</td></tr>${line('Labor before discount', job.labor.likely)}
+      ${line('Materials', job.materials)}${print ? '' : `<tr><td>Labor hours</td><td class="r">${displayHours(job.hours.likely)}</td></tr>`}${line('Labor before discount', job.labor.likely)}
       ${job.itemCost.likely ? line('Other work', job.itemCost.likely) : ''}
       ${job.contingency.likely ? line(standalone || groups.every(g => g.settings.contingency === s.contingency) ? `Contingency (${pctOf(s.contingency)})` : 'Contingency', job.contingency.likely) : ''}
       ${job.markup.likely ? line(standalone || groups.every(g => g.settings.markup === s.markup) ? `Overhead and profit (${pctOf(s.markup)})` : 'Overhead and profit', job.markup.likely) : ''}
@@ -241,7 +250,7 @@ export function summaryHtml(job, prop) {
       ${line(groups.every(g => g.settings.taxRate === s.taxRate) ? `Tax (${pctOf(s.taxRate)} on materials)` : 'Tax on materials', job.tax)}
       ${line('Total', job.price.likely, 'tot')}</tbody></table>
     ${scheduleHtml(job)}
-    <p class="sm-note">Labor uses each project's hours and rate.${groups.every(g => g.settings.laborRate === s.laborRate) ? ' The rate is ' + cents(s.laborRate).replace(/\.00$/, '') + ' per hour.' : ''}${items ? ' Other work carries an installed price.' : ''}</p>
+    <p class="sm-note">${print ? 'Labor uses each project’s rate.' : "Labor uses each project's hours and rate."}${groups.every(g => g.settings.laborRate === s.laborRate) ? ' The rate is ' + cents(s.laborRate).replace(/\.00$/, '') + ' per hour.' : ''}${items ? ' Other work carries an installed price.' : ''}</p>
   </section></div>`;
   const css = `@page { size: letter ${groups.length > 2 ? 'landscape' : 'portrait'}; margin: 0.6in 0.55in; }
 .sm { font: 11pt/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #1a1a1a; background: #fff; }
@@ -251,7 +260,15 @@ export function summaryHtml(job, prop) {
 .sm-t { width: 100%; border-collapse: collapse; } .sm-t th, .sm-t td { padding: 7px 8px; border-bottom: 1px solid #ddd; text-align: left; color: #1a1a1a; }
 .sm-t th { font-size: 8.2pt; text-transform: uppercase; letter-spacing: .06em; color: #555; border-bottom: 1.5px solid #1a1a1a; }
 .sm-t tr { break-inside: avoid; } .sm-t .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .sm-t th.r { white-space: normal; } .sm-t tfoot td { font-weight: 600; border-top: 1.5px solid #1a1a1a; border-bottom: 0; }
-.sm-comparison { margin-bottom: 12px; } .sm-comparison th[scope=row] { font-family: inherit; color: #222; text-transform: none; letter-spacing: 0; font-size: 10pt; font-weight: 500; border-bottom: 1px solid #ddd; } .sm-comparison .sm-group { text-align: center; border-left: 1px solid #ddd; } .sm-comparison tr > :nth-child(3n+2) { border-left: 1px solid #ddd; } .sm-note.sm-hours-note { margin-top: 5px; }
+.sm-comparison { margin-bottom: 12px; } .sm-comparison th[scope=row] { font-family: inherit; color: #222; text-transform: none; letter-spacing: 0; font-size: 10pt; font-weight: 500; border-bottom: 1px solid #ddd; } .sm-comparison .sm-group { text-align: center; } .sm-comparison :is(.sm-col-start, .sm-room-total) { border-left: 1px solid #ddd; } .sm-note.sm-hours-note { margin-top: 5px; }
+.sm-print .sm-room-name { width: 28%; }
+.sm-print .sm-total-column { width: 16%; }
+.sm-print .sm-comparison thead th { background: #f3f2ee; border-bottom: 1px solid #aeaca6; }
+.sm-print .sm-comparison thead th.sm-group { padding-block: 9px; background: #eae8e1; color: #252722; font-size: 10pt; text-transform: none; letter-spacing: 0; }
+.sm-print .sm-comparison :is(.sm-col-start, .sm-room-total) { border-left-color: #b7b5ae; }
+.sm-print .sm-comparison .sm-room-total { background: #f5f5f2; font-weight: 600; }
+.sm-print .sm-comparison tfoot > tr > * { background: #f3f2ee; font-weight: 700; border-top: 1px solid #aeaca6; border-bottom: 0; }
+.sm-print .sm-comparison thead, .sm-print .sm-comparison tfoot, .sm-print .sm-room-total { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 .sm h2 { font-size: 12pt; margin: 34px 0 8px; color: #1a1a1a; } .sm-sum { width: 55%; margin-left: auto; } .sm-sum td { border-bottom: 1px solid #eee; }
 .sm-sum tr.tot td { font-weight: 700; font-size: 12.5pt; border-top: 1.5px solid #1a1a1a; border-bottom: 0; }
 .sm-note { color: #666; font-size: 9pt; margin-top: 28px; }
