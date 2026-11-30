@@ -282,8 +282,54 @@ try {
   assert.equal(back.visible, false);
   assert.equal(back.tagOf[chairKey], moved);
   assert.deepEqual(back.views, [false, true], 'the saved views and their own tags survive the project file');
+  // A linked design uses both checkboxes and the tag control as entry points to one selection.
+  await page.evaluate(async () => {
+    const s = await import('/js/store.js'), p = s.activeProperty();
+    s.ws.data.projects.push(
+      { id: 'proj-roof', name: 'New roof', propertyId: p.id, selected: true, items: [] },
+      { id: 'proj-roof-room', name: 'Roof room', propertyId: p.id, parentId: 'proj-roof', selected: true, items: [] },
+      { id: 'proj-other', name: 'Other work', propertyId: p.id, selected: true, items: [] },
+    );
+    p.savedViews[0].models['scan-shed'] = false;
+    p.savedViews[0].tags['_phase:p'] = false;
+    s.touch();
+  });
+  const roofEye = page.locator('#side [data-tag="tag-roof"]');
+  const roofCheck = page.locator('#view input[data-sel="proj-roof"]').first();
+  const otherCheck = page.locator('#view input[data-sel="proj-other"]').first();
+  await page.locator('.v-tag-links summary').click();
+  await page.locator('[data-tag-program="tag-roof"]').selectOption('proj-roof');
+  await page.locator('.v-view-tab').first().click();
+  assert.equal(await roofEye.getAttribute('aria-pressed'), 'true', 'a legacy view cannot hide the linked tag');
+  await waitUntil(async () => (await redInModel(page)) > 1000, 'the legacy camera also leaves the roof model available');
+  await roofEye.click();
+  await page.locator('.v-view-tab').nth(1).click();
+  await page.locator('.v-view-tab').first().click();
+  assert.equal(await roofEye.getAttribute('aria-pressed'), 'false', 'both cameras keep the new selection');
+  await waitUntil(async () => (await redInModel(page)) < 50, 'the linked geometry remains hidden');
+
+  await page.locator('#rail a[data-view="estimate"]').click();
+  await roofCheck.waitFor();
+  assert.equal(await roofCheck.isChecked(), false, 'Model updated Estimate');
+  assert.equal(await otherCheck.isChecked(), true);
+  await page.locator('#btn-beside').click();
+  await page.locator('#beside .v-canvas').waitFor();
+  await page.locator('#beside .v-view-tab').first().click();
+  await roofCheck.check();
+  await waitUntil(async () => (await redInModel(page)) > 1000, 'Estimate immediately shows the design in Model Beside');
+
+  await page.locator('#rail a[data-view="schedule"]').click();
+  await roofCheck.waitFor();
+  assert.equal(await roofCheck.isChecked(), true, 'Schedule uses the same selection as Estimate');
+  await roofCheck.uncheck();
+  await waitUntil(async () => (await redInModel(page)) < 50, 'Schedule immediately hides the design in Model Beside');
+  await page.locator('#rail a[data-view="model"]').click();
+  await page.locator('.v-view-tab').nth(1).click();
+  assert.equal(await roofEye.getAttribute('aria-pressed'), 'false', 'the full Model uses the selection set in Schedule');
+  assert.equal(await page.evaluate(async () => (await import('/js/store.js')).ws.data.projects.find(p => p.id === 'proj-other').selected), true);
+
   assert.deepEqual(errors, []);
-  console.log('model tags: roof detected and hidden in MODEL and DOCUMENTS, part moved and kept, saved view (renamed in its tab) and renamed tag survive the project file');
+  console.log('model tags: roof detected and hidden in MODEL and DOCUMENTS, part moved and kept, saved view (renamed in its tab) and renamed tag survive the project file; linked tags sync with Estimate and Schedule');
 } finally {
   await browser.close();
   server.close();

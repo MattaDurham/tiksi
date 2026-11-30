@@ -10,6 +10,7 @@ import { normaliseTrims } from './trims.js';
 import { normalisePieceProjects } from './project-pieces.js';
 import { normalizeDocSets } from './doc-sets.js';
 import { normalizeTags } from './tags.js';
+import { syncProgramTags } from './program-tags.js';
 import { normalizeSavedViews } from './saved-views.js';
 import { isPictureRef, inlineBundlePictures } from './picture-assets.js';
 import { normalizeOnePager, emptyOnePager } from './one-pager-record.js';
@@ -71,6 +72,7 @@ export async function finishBrowserMigration({ clearFiles = true } = {}) {
   if (!legacyDeletion.done) await legacyDeletion.promise;
 }
 export function touch() {
+  if (ws.data) syncProgramTags(ws.data);
   // Notify + debounced autosave.
   for (const fn of listeners) { try { fn(); } catch (e) { console.error(e); } }
   setSaveStatus('SAVING', true);
@@ -860,6 +862,7 @@ function migrate(d) {
   fixParents(d);
   // A piece of the model may name the project (or subproject) it belongs to (project-pieces.js).
   normalisePieceProjects(d);
+  syncProgramTags(d);
   d.version = SCHEMA_VERSION;
   return d;
 }

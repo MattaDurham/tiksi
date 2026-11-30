@@ -318,7 +318,7 @@ function render() {
   const sel = document.getElementById('property-select');
   const props = sel ? Array.from(sel.options).filter(o => o.value) : [];
   const section = (title, body) => body ? `<section class="fd-section"><h2>${title}</h2>${body}</section>` : '';
-  const sw = (act, it) => `<button type="button" class="fd-switch" role="switch" aria-checked="${!!it.on}" data-act="${act}" data-id="${escapeHtml(it.id)}" ${it.disabled ? 'disabled' : ''}>
+  const sw = (act, it) => `<button type="button" class="fd-switch" role="${it.linked ? 'checkbox' : 'switch'}" aria-checked="${it.partial ? 'mixed' : !!it.on}"${it.title ? ` title="${escapeHtml(it.title)}"` : ''} data-act="${act}" data-id="${escapeHtml(it.id)}" ${it.disabled ? 'disabled' : ''}>
       ${it.color ? `<b class="fd-dot" style="background:${escapeHtml(it.color)}"></b>` : ''}<span>${escapeHtml(it.label)}</span>${it.count != null ? `<small>${it.count}</small>` : ''}<i aria-hidden="true"></i></button>`;
   let model = '';
   // The client page in the lab (client-view.js): the same panel with only what a client has.
