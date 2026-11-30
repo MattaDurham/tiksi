@@ -198,3 +198,51 @@ test('what shows is kept in the open view as it changes, not its camera', () => 
   assert.deepEqual(p.savedViews.find(v => v.id === hall.id).standard, { key: 'plan:l1', name: 'Hall' });
   assert.equal(SV.keepShowing(p, 'no-such-view', now), false);
 });
+
+test('project-linked tags use the program through legacy cameras, partial room picks and save', async () => {
+  const { setProgramGroup } = await import('../js/program-tags.js');
+  const p = store.propertyTemplate('Project designs');
+  p.walls = [{ id: 'w-option', projectId: 'proj-room' }, { id: 'w-main' }];
+  p.scans = [{ id: 'scan-option', format: 'glb' }, { id: 'scan-existing', format: 'glb' }];
+  const option = T.addTag(p, 'Trim option', { visible: false });
+  p.tagOf = { 'wall:w-option': option.id, 'wall:w-main': option.id, 'node:scan-option#0': option.id };
+  const other = T.CANON.floor.id;
+  const old = SV.addSavedView(p, 'Before linking', { ...state(), models: { 'scan-option': false } });
+  old.tags['_phase:p'] = false;
+  old.tags[other] = false;
+  p.programTags = { [option.id]: 'proj-option' };
+  const d = store.emptyWorkspace();
+  d.properties.push(p);
+  d.projects = [
+    { id: 'proj-option', propertyId: p.id, selected: false },
+    { id: 'proj-room', propertyId: p.id, parentId: 'proj-option', selected: true },
+    { id: 'proj-other', propertyId: p.id, selected: true },
+  ];
+  store.replaceWorkspace(d);
+  assert.equal(T.tagShown(p, option.id), true);
+  assert.equal(T.keyShown(p, 'wall:w-option', old.tags), true);
+  SV.applySavedTags(p, p.savedViews[0]);
+  assert.equal(T.tagShown(p, option.id), true);
+  assert.equal(T.tagShown(p, other), false, 'regular tags still follow the camera');
+  assert.equal(T.keyShown(p, 'wall:w-option'), true);
+  assert.equal(T.setTagShown(p, option.id, false), false, 'a plain tag mutation cannot change the program');
+  const newer = SV.addSavedView(p, 'After linking', { ...state(7), models: SV.modelState(p) });
+  assert.equal(option.id in newer.tags, false);
+  assert.equal(option.id + ':p' in newer.tags, false);
+  assert.deepEqual(newer.models, { 'scan-existing': true });
+  const projects = store.propertyProjects();
+  setProgramGroup(projects, 'proj-option', true);
+  setProgramGroup(projects, 'proj-room', false);
+  store.touch();
+  assert.equal(T.keyShown(p, 'wall:w-option'), false);
+  assert.equal(T.keyShown(p, 'wall:w-main'), true);
+  setProgramGroup(projects, 'proj-option', false);
+  store.touch();
+  assert.equal(T.keyShown(p, 'wall:w-main'), false);
+  assert.equal(projects.find(x => x.id === 'proj-other').selected, true);
+
+  store.mergeWorkspace(JSON.parse(JSON.stringify(store.projectSlice(p.id))), { fromFile: true });
+  const reopened = store.activeProperty();
+  assert.equal(reopened.programTags[option.id], 'proj-option');
+  assert.equal(T.keyShown(reopened, 'wall:w-main'), false);
+});

@@ -19,6 +19,7 @@ import {
   pdfFromJpegs, worldSpan,
 } from './doc-sets.js';
 import { renderViewport, geometrySignature, tagSignature, modelBounds3d, releaseRenderer } from './sheet-render.js';
+import { programForTag } from './program-tags.js';
 import { tagShown, UNTAGGED_LABEL, OVERRIDE_UNTAGGED } from './tags.js';
 import { sheetSvg } from './sheet-compose.js';
 import { modelBounds } from './geometry.js';
@@ -611,7 +612,7 @@ function vpInspector(v) {
 
 // This view's tags, as in a LayOut scene: each follows the model (MODEL's TAGS) unless set here.
 function vpTagsHtml(v) {
-  const rows = [...(prop.tags || []).map(t => [t.id, t.name, tagShown(prop, t.id)]), [OVERRIDE_UNTAGGED, UNTAGGED_LABEL, prop.tagUntaggedVisible !== false]];
+  const rows = [...(prop.tags || []).filter(t => !programForTag(prop, t.id)).map(t => [t.id, t.name, tagShown(prop, t.id)]), [OVERRIDE_UNTAGGED, UNTAGGED_LABEL, prop.tagUntaggedVisible !== false]];
   const cur = id => typeof v.tags[id] === 'boolean' ? (v.tags[id] ? 'show' : 'hide') : '';
   return `<h3 class="kicker" style="margin-top:16px">TAGS <span class="faint">this view</span></h3>
     <div class="dc-tags">${rows.map(([id, name, shown]) => `<label class="dc-tag-row"><span title="${esc(name)}">${esc(name)}</span><select data-vtag="${esc(id)}">${opt('', 'As the model (' + (shown ? 'shown' : 'hidden') + ')', cur(id))}${opt('show', 'Shown', cur(id))}${opt('hide', 'Hidden', cur(id))}</select></label>`).join('')}</div>

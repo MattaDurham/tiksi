@@ -83,7 +83,7 @@ function itemHtml(it, gi, ii) {
   const data = Object.entries(it.data || {}).map(([k, v]) => ` data-${attr(k)}="${esc(v)}"`).join('');
   const title = it.title || it.label + (it.key ? ' (' + it.key + ')' : '');
   if (it.pic) return `<button type="button" class="sd-item sd-pic${it.active ? ' active' : ''}" data-item="${gi}:${ii}"${it.act ? ` data-act="${esc(it.act)}"` : ''}${data} title="${esc(title)}"><img src="${esc(it.pic)}" alt="" loading="lazy" draggable="false"><span class="sd-label">${esc(it.label)}</span></button>`;
-  return `<button type="button" class="sd-item${it.cls ? ' ' + esc(it.cls) : ''}${it.active ? ' active' : ''}" data-item="${gi}:${ii}"${it.act ? ` data-act="${esc(it.act)}"` : ''}${data}${it.disabled ? ' disabled' : ''}${it.pressed != null ? ` aria-pressed="${!!it.pressed}"` : ''} title="${esc(title)}">`
+  return `<button type="button" class="sd-item${it.cls ? ' ' + esc(it.cls) : ''}${it.active ? ' active' : ''}" data-item="${gi}:${ii}"${it.act ? ` data-act="${esc(it.act)}"` : ''}${data}${it.disabled ? ' disabled' : ''}${it.pressed != null ? ` aria-pressed="${it.pressed === 'mixed' ? 'mixed' : !!it.pressed}"` : ''} title="${esc(title)}">`
     + (it.icon ? icon(it.icon) : '<span class="sd-gap"></span>')
     + (it.dot != null ? `<i class="sd-dot" style="background:${esc(it.dot)}"></i>` : '')
     + `<span class="sd-label">${esc(it.label)}</span>${it.key ? `<kbd class="key">${esc(it.key)}</kbd>` : ''}`
