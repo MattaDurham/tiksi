@@ -302,7 +302,7 @@ try {
   check(await page.locator('.doc-parts [data-part="sheets"].active').count() === 1, '#/sheets opens CUT SHEETS in DOCUMENTS');
 
   console.log('\n[documents] the summary, the trim package and the proposal');
-  await page.goto(url + '/#/documents?job=p-trim');
+  await page.locator('#rail [data-view="documents"]').click();
   await page.waitForSelector('.sm');
   const sum = await page.locator('.sm').textContent(), jd = await job();
   check(!/Discount/.test(sum) && /Tax \(/.test(sum) && sum.includes(jd.cents), `the summary gives each room, the tax and the estimate's total ${jd.cents}, and no discount line without a discount`);
@@ -315,10 +315,45 @@ try {
   check(marks.every(m => book.includes(m)), 'the trim package names every piece');
   await page.click('[data-doc="proposal"]');
   await page.waitForSelector('.pp');
-  check((await page.locator('.pp').textContent()).includes(await money(Math.round((await job()).price))), 'the proposal carries the price');
+  check((await page.locator('.pp').textContent()).includes((await job()).cents), 'the proposal carries the price');
   await page.evaluate(() => { window.print = () => {}; });
   await page.click('[data-print]');
   check(await page.locator('#print-root .pp').count() === 1, 'PRINT puts it on paper');
+
+  console.log('\n[program selection] Estimate and Schedule control the same printed scope');
+  await page.goto(url + '/#/estimate?program');
+  await page.locator('.es-in [data-sel="p-trim"]').uncheck();
+  await page.goto(url + '/#/schedule?program');
+  const scheduleCheck = page.locator('.sc .es-nav [data-sel="p-trim"]');
+  await scheduleCheck.waitFor();
+  check(!(await scheduleCheck.isChecked()), 'Schedule reads the Estimate checkbox');
+  await page.goto(url + '/#/documents?job=p-trim');
+  await page.getByText('No projects selected', { exact: true }).waitFor();
+  await page.goto(url + '/#/schedule?program');
+  await scheduleCheck.check();
+  await page.locator('#gantt tr[data-key="job:p-trim"]').waitFor();
+  await page.evaluate(async () => {
+    const s = await import('/js/store.js');
+    const room = s.projectById('p-study');
+    s.ws.data.projects.push({ id: 'p-casing', propertyId: room.propertyId, name: 'Window and door trim', parentId: '', items: [], selected: true });
+    s.ws.data.projects.push({ id: 'p-casing-study', propertyId: room.propertyId, parentId: 'p-casing', name: 'Study casing',
+      roomId: room.roomId, selected: true, items: [{ id: 'it-extra', name: 'Fit casing', qty: 2, materialsEach: 25, hoursEach: 1 }] });
+    s.touch();
+  });
+  await page.goto(url + '/#/documents?job');
+  await page.locator('[data-doc="summary"]').click();
+  await page.getByRole('columnheader', { name: 'Additional hours' }).waitFor();
+  const matrix = page.locator('.sm-comparison tbody');
+  check(await matrix.locator('tr').filter({ hasText: 'Study' }).count() === 1, 'the same room appears once across the two project column groups');
+  check((await matrix.textContent()).includes('$50.00'), 'the casing material cost prints on the shared room row');
+  check(await page.locator('.jd-list input, .jd-list select').count() === 0, 'Documents labels the current selection without controls');
+  await page.click('[data-doc="proposal"]');
+  await page.getByText('Fit casing', { exact: false }).waitFor();
+  await page.goto(url + '/#/schedule?program');
+  await page.locator('.sc .es-nav [data-sel="p-casing"]').uncheck();
+  await page.goto(url + '/#/documents?job');
+  await page.locator('[data-doc="summary"]').click();
+  check(!(await page.locator('.jd').textContent()).includes('Window and door trim'), 'parked casing is absent from Documents');
 
   check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log('\nESTIMATE: all checks passed');

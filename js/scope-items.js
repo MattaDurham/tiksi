@@ -9,6 +9,7 @@
 import {
   ws, uid, escapeHtml as esc, fmtMoney, readMoney, activeProperty, elementInfo, fmtLen, fmtArea, isoToday, roomsOn, wallsOn, ITEM_STATUSES,
 } from './store.js';
+import { hasItemBreakdown, jobSettings, scopeDays, scopeEstimate } from './job.js';
 import { fixtureLabel } from './fixtures.js';
 import { keepRemoved } from './recovery.js';
 import {
@@ -74,20 +75,27 @@ export function workHtml(it) {
 }
 
 // The item's row: name (and its work), quantity, unit, prices each, the line's likely total, days.
-export function itemRowHtml(it, problem) {
+export function itemRowHtml(it, problem, settings) {
   const q = it.qty ?? 1, id = esc(it.id), done = it.status === 'done';
   const money = (k, ph) => `<input class="es-cell wide" type="text" inputmode="decimal" data-si-money="${k}" value="${it[k] ? fmtMoney(it[k]) : ''}" placeholder="${ph}" aria-label="${esc(it.name || 'Item')}: ${k} price each">`;
+  const split = hasItemBreakdown(it), name = esc(it.name || 'Item');
+  const est = scopeEstimate(it, settings);
+  const costs = split ? `<td colspan="3"><div class="si-components">
+    <label>Materials each<input class="es-cell wide" type="text" inputmode="decimal" data-si-money="materialsEach" value="${fmtMoney(it.materialsEach || 0)}" aria-label="${name}: materials per unit"><small>${fmtMoney(est.materials)} total</small></label>
+    <label>Hours each<input class="es-cell narrow" type="number" min="0" step="any" data-si-f="hoursEach" value="${it.hoursEach || 0}" aria-label="${name}: labor hours per unit"><small>${+est.hours.toFixed(2)} h total</small></label>
+    <span>Labor<small>${fmtMoney(est.labor)} before discount</small></span></div></td>`
+    : `<td class="num">${money('low', '–')}</td><td class="num">${money('likely', 'no price')}</td><td class="num">${money('high', '–')}</td>`;
   return `<tr data-si="${id}" class="${done ? 'si-done' : ''}">
-    <td class="si-name"><input class="es-cell text" type="text" data-si-f="name" value="${esc(it.name || '')}" aria-label="Item"><a class="si-more" role="button" tabindex="0" data-d="item:${id}" title="Status, notes, what it starts after, and its links">${esc(itemLinksText(it))} ›</a>${workHtml(it)}</td>
+    <td class="si-name"><input class="es-cell text" type="text" data-si-f="name" value="${esc(it.name || '')}" aria-label="Item"><a class="si-more" role="button" tabindex="0" data-d="item:${id}" title="Status, notes, what it starts after, and its links">${esc(itemLinksText(it))} ›</a>${split ? '' : workHtml(it)}</td>
     <td class="num"><input class="es-cell narrow" type="number" min="0" step="any" inputmode="decimal" data-si-f="qty" value="${q}" aria-label="${esc(it.name || 'Item')}: quantity"></td>
     <td><input class="es-cell unit" type="text" data-si-f="unit" value="${esc(it.unit || 'ls')}" aria-label="${esc(it.name || 'Item')}: unit"></td>
-    <td class="num">${money('low', '–')}</td><td class="num">${money('likely', 'no price')}</td><td class="num">${money('high', '–')}</td>
-    <td class="num"><b>${it.likely ? '$' + Math.round((it.likely || 0) * q).toLocaleString('en-US') : ''}</b></td>
-    <td class="num"><input class="es-cell narrow" type="number" min="0" step="1" data-si-f="durationDays" value="${it.durationDays || 0}" aria-label="${esc(it.name || 'Item')}: working days"></td>
+    ${costs}
+    <td class="num"><b>${split || it.likely ? fmtMoney(est.price.likely) : ''}</b></td>
+    <td class="num"><input class="es-cell narrow" type="number" min="0" step="any" data-si-f="durationDays" value="${it.durationFromHours ? '' : it.durationDays ?? ''}" placeholder="${split ? +scopeDays(it).toFixed(2) : 0}" aria-label="${name}: working days" title="${split ? 'Blank uses the labor hours at six productive hours per day' : 'Working days'}"></td>
     <td><button type="button" class="row-del" data-si-del="${id}" title="Remove ${esc(it.name || 'item')}" aria-label="Remove ${esc(it.name || 'item')}">×</button></td></tr>
     ${problem && problem.id === it.id ? `<tr><td colspan="9" role="alert" class="bad" data-money-problem>${esc(problem.text)}</td></tr>` : ''}`;
 }
-export const ITEM_HEAD = '<thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th><th class="num">Low each</th><th class="num">Likely each</th><th class="num">High each</th><th class="num">Likely</th><th class="num">Days</th><th></th></tr></thead>';
+export const ITEM_HEAD = '<thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th><th colspan="3">Unit costs</th><th class="num">Line total</th><th class="num">Days</th><th></th></tr></thead>';
 
 function itemLinksText(it) {
   const bits = [];
@@ -106,13 +114,22 @@ export function bindItemRow(tr, project, it, done) {
   const area = costAreaFor(project, propOf(project));
   tr.querySelectorAll('[data-si-f]').forEach(i => i.onchange = () => {
     const f = i.dataset.siF;
-    if (f === 'qty' || f === 'durationDays') { const v = Number(i.value); if (!(v >= 0)) return done(); it[f] = v; }
+    if (f === 'durationDays' && i.value === '' && hasItemBreakdown(it)) {
+      delete it.durationDays;
+      delete it.durationFromHours;
+    }
+    else if (['qty', 'durationDays', 'hoursEach'].includes(f)) {
+      const v = Number(i.value);
+      if (!Number.isFinite(v) || v < 0) return done();
+      it[f] = v;
+      if (f === 'durationDays') delete it.durationFromHours;
+    }
     else it[f] = i.value.trim() || (f === 'name' ? 'Item' : 'ls');
     done();
   });
   tr.querySelectorAll('[data-si-money]').forEach(i => i.onchange = () => {
     const k = i.dataset.siMoney, r = readMoney(i.value);
-    if (Number.isNaN(r.value)) return done({ id: it.id, text: `${r.error} The ${k} price of ${it.name || 'this item'} is still ${it[k] ? fmtMoney(it[k]) : 'blank'}.` });
+    if (Number.isNaN(r.value) || (k === 'materialsEach' && r.value < 0)) return done({ id: it.id, text: `${r.error || 'Materials cost must be zero or more.'} The ${k} price of ${it.name || 'this item'} is still ${it[k] ? fmtMoney(it[k]) : 'blank'}.` });
     it[k] = r.value; priceEdited(it); done();
   });
   const work = tr.querySelector('[data-si-work]');
@@ -151,21 +168,36 @@ export function itemDetailHtml(project, it, rows) {
   }
   const prods = productsFor(it), photos = sitePhotosFor(it), n = priceNote(it), t = it.takeoff;
   const after = (it.deps || [])[0] || '';
+  const split = hasItemBreakdown(it), estimate = scopeEstimate(it, jobSettings(project));
   return `<div class="si-det">
     <label>Status <select data-sid-status>${ITEM_STATUSES.map(s => `<option value="${s}" ${s === (it.status || 'todo') ? 'selected' : ''}>${ITEM_LABEL[s]}</option>`).join('')}</select></label>
     <label>Starts after <select data-sid-after><option value="">The start of the project</option>${rows.filter(r => r.id !== it.id).map(r => `<option value="${esc(r.id)}" ${after === r.id ? 'selected' : ''}>${esc(r.kind === 'trim' ? r.name + ' trim' : r.name)}</option>`).join('')}</select></label>
     <label>Notes <textarea data-sid-notes rows="3" placeholder="How it was measured, what to check, who quoted it">${esc(it.notes || '')}</textarea></label>
+    <h4>Pricing</h4>
+    ${split ? `<p>${fmtMoney(estimate.materials)} materials · ${+estimate.hours.toFixed(2)} hours · ${fmtMoney(estimate.labor)} labor · ${fmtMoney(estimate.discount.likely)} labor discount.</p>` : ''}
+    <button type="button" class="btn small" data-sid-breakdown>${split ? 'USE INSTALLED PRICE' : 'ENTER MATERIALS AND HOURS'}</button>
     <h4>In the model</h4><div class="chips">${(it.elementIds || []).map(id => chip(elementLink(project, id), 'data-sid-unel', id)).join('') || '<span class="note">Not linked</span>'}</div>
     ${elOpts ? `<select data-sid-el aria-label="Link a room or wall"><option value="">+ Link a room or wall</option>${elOpts}</select>` : ''}
     <h4>Products</h4><div class="chips">${prods.map(pr => chip({ label: pr.name + (pr.price ? ' · ' + fmtMoney(pr.price) + '/' + (pr.unit || 'ea') : ''), href: '#/products?select=' + encodeURIComponent(pr.id) }, 'data-sid-unprod', pr.id)).join('') || '<span class="note">None</span>'}</div>
     <select data-sid-prod aria-label="Link a product"><option value="">+ Link a product</option>${ws.data.products.filter(pr => !prods.includes(pr)).map(pr => `<option value="${esc(pr.id)}">${esc(pr.name + (pr.brand ? ' · ' + pr.brand : ''))}</option>`).join('')}</select>
     <h4>Photos</h4><div class="si-photos">${photos.map(ph => `<a href="#/photos?select=${encodeURIComponent(ph.id)}" title="${esc(ph.name || 'Photo')}">${ph.thumb ? `<img src="${esc(ph.thumb)}" alt="${esc(ph.name || 'Photo')}">` : esc(ph.name || 'Photo')}</a>`).join('') || '<span class="note">No photo shows it. Link one in PHOTOS, or link a room or wall it shows.</span>'}</div>
     ${t ? `<h4>Measured${t.measuredAt ? ' ' + esc(t.measuredAt) : ''}</h4><p class="note">${measureIds(t).map(m => `${esc(MEASURES[m].label)} ${esc(qtyText(t.measures[m], MEASURES[m].unit))}`).join(' · ')}</p>` : ''}
-    ${n ? `<h4>Price · ${esc(n.level)}</h4>${n.what ? `<p>${esc(n.what)}</p>` : ''}${n.material ? `<p class="note">Placeholder material: ${n.materialUrl ? `<a href="${esc(n.materialUrl)}" target="_blank" rel="noopener">${esc(n.material)}</a>` : esc(n.material)}. FIND A PRODUCT replaces it with the one you choose.</p>` : ''}<p class="note">${esc(n.basis)}${n.sources.length ? ' Sources: ' + n.sources.slice(0, 3).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${i + 1}</a>`).join(', ') + '.' : ''}</p>` : ''}
+    ${n && !split ? `<h4>Price · ${esc(n.level)}</h4>${n.what ? `<p>${esc(n.what)}</p>` : ''}${n.material ? `<p class="note">Placeholder material: ${n.materialUrl ? `<a href="${esc(n.materialUrl)}" target="_blank" rel="noopener">${esc(n.material)}</a>` : esc(n.material)}. FIND A PRODUCT replaces it with the one you choose.</p>` : ''}<p class="note">${esc(n.basis)}${n.sources.length ? ' Sources: ' + n.sources.slice(0, 3).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${i + 1}</a>`).join(', ') + '.' : ''}</p>` : ''}
     <p class="si-acts"><a class="btn small" href="#/sheets?item=${encodeURIComponent(it.id)}">CUT SHEET</a><button type="button" class="btn small" data-sid-research>FIND A PRODUCT</button></p></div>`;
 }
 
 export function bindItemDetail(body, project, it, done) {
+  body.querySelector('[data-sid-breakdown]').onclick = () => {
+    if (hasItemBreakdown(it)) {
+      delete it.materialsEach;
+      delete it.hoursEach;
+    } else {
+      it.materialsEach = 0;
+      it.hoursEach = 0;
+      if (!it.durationDays) delete it.durationDays;
+    }
+    done();
+  };
   const q = s => body.querySelector(s);
   q('[data-sid-status]').onchange = e => { it.status = e.target.value; it.doneAt = it.status === 'done' ? (it.doneAt || isoToday()) : ''; done(); };
   q('[data-sid-after]').onchange = e => { it.deps = e.target.value ? [e.target.value] : []; done(); };

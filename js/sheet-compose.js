@@ -1,7 +1,8 @@
 // One sheet as SVG: border, title block, viewports with their drawing labels, schedules and text.
 // The same markup is shown in DOCUMENTS and rasterised for the PDF, so what you see is what prints.
 
-import { ws, escapeHtml as esc, fmtLen, fmtArea, fmtMoney, polyArea, itemTotals } from './store.js';
+import { ws, escapeHtml as esc, fmtLen, fmtArea, fmtMoney, polyArea, itemPriced } from './store.js';
+import { scopeEstimate, jobSettings } from './job.js';
 import { openingSchedule } from './opening-schedule.js';
 import { paperOf, drawingArea, scaleLabel, TITLE_BLOCK_W, MARGIN, SCHEDULE_SOURCES, viewportProblems } from './doc-sets.js';
 import { planVectorSvg, planMarksSvg } from './sheet-render.js';
@@ -59,7 +60,7 @@ function scheduleRows(prop, v) {
   if (v.source === 'items') {
     const pr = d.projects.find(p => p.id === v.projectId && p.propertyId === prop.id);
     return { head: ['Item', 'Qty', 'Unit', 'Likely', 'Notes'], widths: [0.34, 0.08, 0.07, 0.11, 0.40], title: pr ? pr.name : 'No project chosen',
-      rows: pr ? pr.items.map(it => [it.name, String(it.qty ?? 1), it.unit || '', it.likely ? fmtMoney(itemTotals(it).likely) : '', it.notes || '']) : [] };
+      rows: pr ? pr.items.map(it => [it.name, String(it.qty ?? 1), it.unit || '', itemPriced(it) ? fmtMoney(scopeEstimate(it, jobSettings(pr)).price.likely) : '', it.notes || '']) : [] };
   }
   const rows = openingSchedule(prop, v.levelId || null);
   return { head: ['Mark', 'Type', 'Width', 'Height', 'Sill', 'Level', 'Between'], widths: [0.08, 0.1, 0.12, 0.12, 0.1, 0.16, 0.32],

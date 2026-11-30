@@ -1,9 +1,9 @@
 // DOCUMENTS: everything that leaves Tiksi.
 //   DRAWINGS AND FILES  drawing sets, sheets and saved files (documentcenter.js)
-//   PROJECT DOCUMENTS   the trim package book and the proposal, from a project (job-documents.js)
+//   PROJECT DOCUMENTS   the trim package and proposal, from the current project selection (job-documents.js)
 //   CUT SHEETS          printable specification sheets for scope items and products (cutsheets.js)
 //   SEND                the one-pager, the proposal and the client page, each with where it stands
-// Addresses: #/documents, #/documents?job[=<project id>], #/documents?sheets and #/sheets
+// Addresses: #/documents, #/documents?job, #/documents?sheets and #/sheets
 // (#/sheets?item=<id> opens that item's sheet), #/documents?send.
 
 import { hub } from './hub.js';

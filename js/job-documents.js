@@ -9,9 +9,9 @@
 //                 what is and is not included, and a place to sign
 // Printed from the browser (PRINT, then Save as PDF for a PDF with real text).
 
-import { ws, touch, onChange, activeProperty, propertyProjects, projectById, escapeHtml, fmtMoney, fmtDate, isoToday } from './store.js';
-import { jobOf, rootOf, trimForBook } from './job.js';
-import { workday } from './program.js';
+import { ws, touch, onChange, activeProperty, propertyProjects, itemPriced, escapeHtml, fmtMoney, fmtDate, isoToday } from './store.js';
+import { jobOf, jobAmounts, trimForBook } from './job.js';
+import { programSchedule, workday, wholeDays } from './program.js';
 import { trimPackageHtml } from './trim-package-doc.js';
 import { trimStyle } from './trims.js';
 import { printSheet } from './print-sheet.js';
@@ -19,16 +19,16 @@ import { icon } from './icons.js';
 
 const esc = escapeHtml;
 const DOCS = [
-  ['summary', 'Summary', 'One page: each room\'s materials, hours and labor, then the discount, tax and total'],
+  ['summary', 'Summary', 'Materials, hours and labor by room and project'],
   ['package', 'Trim package', 'Buy list, every wall with its boards, cut lists, the installer bid form and the price build-up'],
-  ['proposal', 'Proposal', 'One page for the client: the work, the price, the dates and a place to sign'],
+  ['proposal', 'Proposal', 'Combined scope, price, dates and signature'],
 ];
 export const PROPOSAL_DEFAULTS = Object.freeze({
   deposit: 0.3, validDays: 30,
   included: 'Protection of floors and furniture in the rooms worked in, daily cleanup and removal of debris, caulking, filling and painting the new trim.',
   excluded: 'Wall repair or painting beyond the trim, moving furniture, and conditions hidden behind finished surfaces.',
 });
-let el = null, off = null, timer = null, jobId = '', docId = 'summary';
+let el = null, off = null, timer = null, docId = 'summary';
 
 export function mount(root) {
   el = root;
@@ -37,48 +37,99 @@ export function mount(root) {
 }
 export function unmount() { clearTimeout(timer); if (off) off(); off = null; el = null; }
 
-function chosen() {
-  const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  const id = q.get('job');
-  if (id && projectById(id)) jobId = rootOf(projectById(id)).id;
-  const tops = propertyProjects().filter(p => !p.parentId);
-  if (!tops.some(p => p.id === jobId)) jobId = (tops.find(p => jobOf(p).trim) || tops[0] || {}).id || '';
-  return projectById(jobId);
-}
 const termsOf = root => ({ ...PROPOSAL_DEFAULTS, ...(root.proposal || {}) });
 
-function docHtml(root) {
-  const job = jobOf(root), prop = activeProperty();
-  if (docId === 'proposal') return proposalHtml(job, prop);
-  if (docId === 'summary') return summaryHtml(job, prop);
-  const t = trimForBook(root);
-  if (!t) return { html: '<p class="note">This project has no drawn trim, so there is no trim package. Draw its trim in MODEL, each section in a room\'s subproject.</p>', css: '' };
-  return trimPackageHtml(t, { title: prop ? prop.name : root.name, propertyName: prop ? prop.name : '', date: isoToday(), design: root.name, status: 'For review: check lengths on site before ordering',
-    business: ws.data.settings.business || null, pricesSeen: '' });
+export function selectedDocumentJobs(projects, start) {
+  const groups = projects.filter(p => !p.parentId).flatMap(root => {
+    const job = jobOf(root);
+    const rooms = job.rooms.filter(r => r.project.selected);
+    if (!root.selected && !job.tree.some(p => p.selected)) return [];
+    const other = root.selected ? job.other : { items: [], ...jobAmounts([]) };
+    return [{ ...job, rooms, other, ...jobAmounts([...rooms, other]) }];
+  });
+  if (!groups.length) return null;
+  const { plans } = programSchedule(projects, start);
+  const offset = plans.length ? Math.min(...plans.map(x => x.offset)) : 0;
+  const begin = Math.floor(offset);
+  const rows = [], sched = {};
+  for (const plan of plans) {
+    for (const row of plan.items) {
+      const id = plan.p.id + '|' + row.id, times = plan.sched[row.id];
+      rows.push({ ...row, id, name: (groups.length > 1 ? plan.p.name + ' · ' : '') + row.name });
+      sched[id] = { es: plan.offset - begin + times.es, ef: plan.offset - begin + times.ef };
+    }
+  }
+  const schedule = { rows, sched, days: wholeDays(Math.max(begin,...plans.map(p => p.finish)) - begin) };
+  const root = groups.length === 1 ? groups[0].root : {
+    name: 'Selected projects',
+    proposal: { included: 'The work listed above.', excluded: 'Work outside the scope listed above.' },
+  };
+  return { groups, root, settings: groups[0].settings, origin: workday(start, begin), schedule,
+    ...jobAmounts(groups) };
 }
 
+function byRoom(selected) {
+  const rooms = new Map();
+  for (const [i, job] of selected.groups.entries()) {
+    for (const r of [...job.rooms, { ...job.other, name: 'Project-wide work', general: true }]) {
+      if (!r.items.length && !r.trim?.length) continue;
+      const key = r.general ? 'general' : r.project.roomId ? 'room:' + r.project.roomId : 'name:' + r.name.trim().toLowerCase();
+      if (!rooms.has(key)) rooms.set(key, { key, name: r.name, parts: selected.groups.map(() => []) });
+      rooms.get(key).parts[i].push(r);
+    }
+  }
+  return [...rooms.values()].sort((a,b) => Number(a.key === 'general') - Number(b.key === 'general'));
+}
+function currentSelection() {
+  return selectedDocumentJobs(propertyProjects(), ws.data.settings.programStart || isoToday());
+}
+function docHtml(selection, prop) {
+  if (docId === 'proposal') return proposalHtml(selection, prop);
+  if (docId === 'summary') return summaryHtml(selection, prop);
+  const books = selection.groups.flatMap(job => {
+    const t = trimForBook(job.root, p => p.selected);
+    return t ? [trimPackageHtml(t, { title: prop ? prop.name : job.root.name, propertyName: prop ? prop.name : '',
+      date: isoToday(), design: job.root.name, status: 'For review: check lengths on site before ordering',
+      business: ws.data.settings.business || null, pricesSeen: '' })] : [];
+  });
+  if (!books.length) return { html: '<p class="note">The selected projects have no drawn trim.</p>', css: '' };
+  return { html: books.map(b => b.html).join('<div class="jd-book-break"></div>'),
+    css: books[0].css + '@media print { .jd-book-break { break-before: page; } }' };
+}
+
+function selectionList(selected) {
+  return selected.groups.map(job => {
+    const rooms = job.tree.some(p => !p.selected) && job.rooms.length
+      ? `<small>${job.rooms.map(r => esc(r.name)).join(', ')}</small>` : '';
+    return `<li>${esc(job.root.name || 'Project')}${rooms}</li>`;
+  }).join('');
+}
 function render() {
   if (!el) return;
-  const root = chosen(), tops = propertyProjects().filter(p => !p.parentId);
-  if (!root) { el.innerHTML = '<div class="empty-state"><b>No projects</b>Start a project in ESTIMATE; its estimate writes these documents.</div>'; return; }
-  const B = ws.data.settings.business || {}, T = termsOf(root);
+  const selected = currentSelection();
+  if (!selected) {
+    el.innerHTML = '<div class="empty-state"><b>No projects selected</b><p>Choose the projects to include in Estimate or Schedule.</p><a href="#/estimate?program">Open Estimate</a></div>';
+    return;
+  }
+  const root = selected.groups.length === 1 ? selected.root : null;
+  const B = ws.data.settings.business || {}, T = termsOf(selected.root);
   const f = (scope, key, label, value, type = 'text') => `<label class="jd-f"><span>${esc(label)}</span>${type === 'textarea' ? `<textarea rows="3" data-${scope}="${key}">${esc(value || '')}</textarea>` : `<input type="${type}" data-${scope}="${key}" value="${esc(value ?? '')}">`}</label>`;
   el.innerHTML = `<div class="jd">
     <nav class="jd-list" aria-label="Project documents">
-      <label class="jd-f"><span>Project</span><select id="jd-job">${tops.map(p => `<option value="${esc(p.id)}" ${p.id === root.id ? 'selected' : ''}>${esc(p.name || 'Project')}</option>`).join('')}</select></label>
+      <div class="jd-selection"><div class="gl">Current selection</div>
+        <ul>${selectionList(selected)}</ul></div>
       ${DOCS.map(([id, title, what]) => `<button type="button" class="jd-doc ${id === docId ? 'here' : ''}" data-doc="${id}"><b>${esc(title)}</b><span>${esc(what)}</span></button>`).join('')}
-      <a class="jd-doc" href="#/estimate?project=${encodeURIComponent(root.id)}"><b>Open the estimate</b><span>Rates, markups and bids</span></a>
+      <a class="jd-doc" href="#/estimate?program"><b>Open Estimate</b><span>Change project selection</span></a>
     </nav>
     <main class="jd-stage"><div class="jd-bar"><b>${esc(DOCS.find(d => d[0] === docId)[1])}</b><span class="sp"></span><button class="btn primary small" data-print>${icon('print')}PRINT OR SAVE PDF</button></div><div class="jd-paper" id="jd-paper"></div></main>
     <aside class="jd-side" aria-label="What the documents say">
       <div class="gl">Your business</div>${f('biz', 'name', 'Name', B.name)}${f('biz', 'address', 'Address', B.address)}${f('biz', 'phone', 'Phone', B.phone)}${f('biz', 'email', 'Email', B.email, 'email')}${f('biz', 'license', 'License number', B.license)}
-      <div class="gl">The proposal</div>${f('prop', 'client', 'Client', T.client)}${f('prop', 'deposit', 'Deposit %', Math.round(T.deposit * 100), 'number')}${f('prop', 'validDays', 'Good for, days', T.validDays, 'number')}
-      ${f('prop', 'included', 'Included', T.included, 'textarea')}${f('prop', 'excluded', 'Not included', T.excluded, 'textarea')}
+      ${root ? `<div class="gl">The proposal</div>${f('prop', 'client', 'Client', T.client)}${f('prop', 'deposit', 'Deposit %', Math.round(T.deposit * 100), 'number')}${f('prop', 'validDays', 'Good for, days', T.validDays, 'number')}
+      ${f('prop', 'included', 'Included', T.included, 'textarea')}${f('prop', 'excluded', 'Not included', T.excluded, 'textarea')}` : ''}
     </aside></div>`;
   paper();
-  el.querySelector('#jd-job').onchange = e => { jobId = e.target.value; history.replaceState(null, '', '#/documents?job=' + encodeURIComponent(jobId)); render(); };
   el.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { docId = b.dataset.doc; render(); });
-  el.querySelector('[data-print]').onclick = () => { const d = docHtml(root); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
+  el.querySelector('[data-print]').onclick = () => { const chosen = currentSelection(); if (!chosen) return render(); const d = docHtml(chosen, activeProperty()); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
   el.querySelectorAll('[data-biz]').forEach(i => i.onchange = () => { ws.data.settings.business = { ...(ws.data.settings.business || {}), [i.dataset.biz]: i.value.trim() }; touch(); paper(); });
   el.querySelectorAll('[data-prop]').forEach(i => i.onchange = () => {
     const k = i.dataset.prop; let v = i.value;
@@ -91,17 +142,19 @@ function render() {
   });
 }
 function paper() {
-  const box = el && el.querySelector('#jd-paper'), root = projectById(jobId);
-  if (!box || !root) return;
-  try { const d = docHtml(root); box.innerHTML = `<style>${(d.css || '').replace(/@page[^{]*\{[^}]*(\{[^}]*\}[^}]*)*\}/g, '')}</style>${d.html}`; }
+  const box = el && el.querySelector('#jd-paper'), selected = currentSelection();
+  if (!box) return;
+  if (!selected) { render(); return; }
+  el.querySelector('.jd-selection ul').innerHTML = selectionList(selected);
+  try { const d = docHtml(selected, activeProperty()); box.innerHTML = `<style>${(d.css || '').replace(/@page[^{]*\{[^}]*(\{[^}]*\}[^}]*)*\}/g, '')}</style>${d.html}`; }
   catch (e) { console.error(e); box.innerHTML = `<p class="note" role="alert">This document could not be written (${esc(e.message)}).</p>`; }
 }
 
 // ---------- the proposal ----------
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
-function workWords(job, room) {
+function workWords(job, room, includeUnpriced = false) {
   const lines = [], t = job.trim && !job.trim.error ? job.trim : null;
-  if (t && room.trim.length) {
+  if (t && room.trim?.length) {
     const kinds = new Map();
     for (const s of t.sections.filter(x => x.projectId === room.project.id || (room.project === job.root && room.trim.some(r => r.name === (x.roomName || ''))))) {
       const st = trimStyle(s), c = t.catalog[s.product] || {};
@@ -111,23 +164,30 @@ function workWords(job, room) {
     if (!kinds.size) lines.push('Trim as drawn');
     for (const [k] of kinds) lines.push(k);
   }
-  for (const it of room.items) if ((it.likely || it.high || 0) > 0) lines.push(it.name || 'Item');
+  for (const it of room.items) if (includeUnpriced || itemPriced(it)) lines.push(it.name || 'Item');
   return lines;
 }
 export function proposalHtml(job, prop) {
   const root = job.root, T = termsOf(root), B = ws.data.settings.business || {};
-  const start = root.startDate || ws.data.settings.programStart || '';
-  const days = job.schedule.days, price = Math.round(job.price.likely);
-  const rooms = job.rooms.filter(r => Math.round(r.price.likely) > 0);
-  const work = rooms.map(r => `<tr><td><b>${esc(r.name)}</b><div class="pp-sm">${esc(workWords(job, r).join('; '))}</div></td><td class="r">${fmtMoney(Math.round(r.price.likely))}</td></tr>`).join('')
+  const start = job.origin || root.startDate || ws.data.settings.programStart || '';
+  const days = job.schedule.days, price = Math.round(job.price.likely * 100) / 100;
+  const rooms = (job.rooms || []).filter(r => Math.round(r.price.likely) > 0);
+  const work = job.groups ? byRoom(job).map(r => {
+    const parts = r.parts.flat();
+    const scope = r.parts.map((parts,i) => parts.length
+      ? `<p>${job.groups.length > 1 ? '<b>' + esc(job.groups[i].root.name) + '</b> · ' : ''}${esc(parts.flatMap(p => workWords(job.groups[i],p,true)).join(', '))}</p>` : '').join('');
+    return `<tr><td><b>${esc(r.name)}</b><div class="pp-sm">${scope}</div></td><td class="r">${cents(jobAmounts(parts).price.likely)}</td></tr>`;
+  }).join('') : rooms.map(r => `<tr><td><b>${esc(r.name)}</b><div class="pp-sm">${esc(workWords(job, r).join('; '))}</div></td><td class="r">${fmtMoney(Math.round(r.price.likely))}</td></tr>`).join('')
     + (Math.round(job.other.price.likely) > 0 ? `<tr><td><b>General</b><div class="pp-sm">${esc(job.other.items.filter(i => (i.likely || i.high || 0) > 0).map(i => i.name).join('; '))}</div></td><td class="r">${fmtMoney(Math.round(job.other.price.likely))}</td></tr>` : '');
-  const deposit = Math.round(price * T.deposit);
+  const deposit = Math.round(price * T.deposit * 100) / 100;
+  const amount = job.groups ? cents : fmtMoney;
   const html = `<div class="pp"><section class="pp-page">
     <header class="pp-head"><div><b>${esc(B.name || 'Your business name')}</b>${[B.address, B.phone, B.email, B.license ? 'License ' + B.license : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div>
       <div class="pp-r"><span class="pp-kind">Proposal</span><b>${esc(root.name || 'Project')}</b><span>${esc(prop ? prop.name || '' : '')}</span><span>${esc(fmtDate(isoToday()))}</span></div></header>
-    <p class="pp-lede">${T.client ? 'For ' + esc(T.client) + '. ' : ''}We propose to do the work below for <b>${fmtMoney(price)}</b>${days ? `, in ${plural(days, 'working day')}${start ? `, ${esc(fmtDate(workday(start, 0)))} to ${esc(fmtDate(workday(start, days - 1)))}` : ''}` : ''}.</p>
-    <h2>The work</h2><table class="pp-t"><tbody>${work || '<tr><td>Nothing in the scope yet.</td><td></td></tr>'}<tr class="tot"><td>Total</td><td class="r">${fmtMoney(price)}</td></tr></tbody></table>
-    <h2>Payments</h2><table class="pp-t"><tbody><tr><td>On signing (${Math.round(T.deposit * 100)}%)</td><td class="r">${fmtMoney(deposit)}</td></tr><tr><td>On completion</td><td class="r">${fmtMoney(price - deposit)}</td></tr></tbody></table>
+    <p class="pp-lede">${T.client ? 'For ' + esc(T.client) + '. ' : ''}We propose to do the work below for <b>${amount(price)}</b>${days ? `, in ${plural(days, 'working day')}${start ? `, ${esc(fmtDate(workday(start, 0)))} to ${esc(fmtDate(workday(start, days - 1)))}` : ''}` : ''}.</p>
+    ${job.groups?.length > 1 ? `<p class="pp-sm">Selected projects: ${job.groups.map(j => esc(j.root.name)).join(', ')}</p>` : ''}
+    <h2>The work</h2><table class="pp-t"><tbody>${work || '<tr><td>Nothing in the scope yet.</td><td></td></tr>'}<tr class="tot"><td>Total</td><td class="r">${amount(price)}</td></tr></tbody></table>
+    <h2>Payments</h2><table class="pp-t"><tbody><tr><td>On signing (${Math.round(T.deposit * 100)}%)</td><td class="r">${amount(deposit)}</td></tr><tr><td>On completion</td><td class="r">${amount(price - deposit)}</td></tr></tbody></table>
     <h2>Included</h2><p>${esc(T.included)}</p><h2>Not included</h2><p>${esc(T.excluded)}</p>
     <p class="pp-sm">Lengths are checked on site before ordering. Any change to the work is agreed in writing, with its price, before it starts. This proposal is good for ${plural(T.validDays, 'day')}.</p>
     <div class="pp-sign"><div><span></span>Client signature</div><div><span></span>Date</div><div><span></span>${esc(B.name || 'Contractor')}</div><div><span></span>Date</div></div>
@@ -138,45 +198,65 @@ export function proposalHtml(job, prop) {
 // ---------- the summary ----------
 // The estimate in its simplest form: the figures are ESTIMATE's, to the cent, so the page and the
 // paper agree. Hours are a tenth of an hour each room, and labor is those hours times the rate.
+const displayHours = n => n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 const cents = v => (v < -0.005 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pctOf = v => +(v * 100).toFixed(3) + '%';
 export function summaryHtml(job, prop) {
   const root = job.root, s = job.settings, B = ws.data.settings.business || {};
-  const rooms = job.rooms.filter(r => r.materials || r.hours.likely || r.itemCost.likely);
-  const other = job.other.itemCost.likely, items = other || rooms.some(r => r.itemCost.likely);
-  const row = r => `<tr><td>${esc(r.name)}</td><td class="r">${cents(r.materials)}</td><td class="r">${r.hours.likely.toFixed(1)}</td><td class="r">${cents(r.labor.likely)}</td>${items ? `<td class="r">${r.itemCost.likely ? cents(r.itemCost.likely) : ''}</td>` : ''}</tr>`;
+  const standalone = !job.groups;
+  const groups = job.groups || [job];
+  const rooms = byRoom({ groups });
+  const items = job.itemCost.likely;
+  const cells = part => part ? `<td class="r">${cents(part.materials)}</td><td class="r">${displayHours(part.hours.likely)}</td><td class="r">${cents(part.labor.likely)}</td>`
+    : '<td class="r">—</td><td class="r">—</td><td class="r">—</td>';
+  const hoursTitle = i => i === 0 ? 'Hours' : 'Additional hours';
+  const comparison = [];
+  for (let first = 0; first < groups.length; first += 3) {
+    const slice = groups.slice(first, first + 3);
+    const withTotal = groups.length > 1 && first + slice.length === groups.length;
+    const subtotal = rooms.map(r => {
+      const parts = r.parts.slice(first, first + 3);
+      if (!withTotal && !parts.some(p => p.length)) return '';
+      return `<tr><th scope="row">${esc(r.name)}</th>${parts.map(p => cells(p.length && jobAmounts(p))).join('')}${withTotal ? `<td class="r">${cents(jobAmounts(r.parts.flat()).price.likely)}</td>` : ''}</tr>`;
+    }).join('');
+    comparison.push(`<table class="sm-t sm-comparison"><thead>
+      ${groups.length > 1 ? `<tr><th rowspan="2" scope="col">Room</th>${slice.map(g => `<th class="sm-group" scope="colgroup" colspan="3">${esc(g.root.name)}</th>`).join('')}${withTotal ? '<th class="r" rowspan="2" scope="col">Total</th>' : ''}</tr>` : ''}
+      <tr>${groups.length === 1 ? '<th scope="col">Room</th>' : ''}${slice.map((_,i) => `<th class="r">Materials</th><th class="r">${hoursTitle(first+i)}</th><th class="r">Labor</th>`).join('')}</tr>
+      </thead><tbody>${subtotal}</tbody>
+      <tfoot><tr><th scope="row">Project subtotal</th>${slice.map(cells).join('')}${withTotal ? `<td class="r">${cents(job.price.likely)}</td>` : ''}</tr></tfoot></table>`);
+  }
   const line = (label, v, cls = '') => `<tr class="${cls}"><td>${label}</td><td class="r">${cents(v)}</td></tr>`;
   const date = new Date(isoToday() + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const html = `<div class="sm"><section class="sm-page">
     ${B.name ? `<div class="sm-biz">${esc(B.name)}</div>` : ''}<div class="sm-k">${esc(prop ? prop.name || '' : '')}</div><h1>${esc(root.name || 'Estimate')}</h1><div class="sm-sub">Estimate · ${esc(date)}</div>
-    <table class="sm-t"><thead><tr><th>Room</th><th class="r">Materials</th><th class="r">Hours</th><th class="r">Labor</th>${items ? '<th class="r">Other work</th>' : ''}</tr></thead>
-      <tbody>${rooms.map(row).join('')}${other ? `<tr><td>For the whole job</td><td></td><td></td><td></td><td class="r">${cents(other)}</td></tr>` : ''}</tbody>
-      <tfoot><tr><td>Total</td><td class="r">${cents(job.materials)}</td><td class="r">${job.hours.likely.toFixed(1)}</td><td class="r">${cents(job.labor.likely)}</td>${items ? `<td class="r">${cents(job.itemCost.likely)}</td>` : ''}</tr></tfoot></table>
+    ${comparison.join('')}
+    ${groups.length > 1 ? '<p class="sm-note sm-hours-note">Additional hours are the estimated labor for each project shown beside the first. Labor is shown before discount. Room totals include discount and tax.</p>' : ''}
     <h2>Summary</h2>
     <table class="sm-t sm-sum"><tbody>
-      ${line('Materials', job.materials)}${line('Labor', job.labor.likely)}
+      ${line('Materials', job.materials)}<tr><td>Labor hours</td><td class="r">${displayHours(job.hours.likely)}</td></tr>${line('Labor before discount', job.labor.likely)}
       ${job.itemCost.likely ? line('Other work', job.itemCost.likely) : ''}
-      ${job.contingency.likely ? line(`Contingency (${pctOf(s.contingency)})`, job.contingency.likely) : ''}
-      ${job.markup.likely ? line(`Overhead and profit (${pctOf(s.markup)})`, job.markup.likely) : ''}
-      ${job.discount.likely ? line(`Discount (${pctOf(s.discount)} off labor)`, -job.discount.likely) : ''}
-      ${line(`Tax (${pctOf(s.taxRate)} on materials)`, job.tax)}
+      ${job.contingency.likely ? line(standalone || groups.every(g => g.settings.contingency === s.contingency) ? `Contingency (${pctOf(s.contingency)})` : 'Contingency', job.contingency.likely) : ''}
+      ${job.markup.likely ? line(standalone || groups.every(g => g.settings.markup === s.markup) ? `Overhead and profit (${pctOf(s.markup)})` : 'Overhead and profit', job.markup.likely) : ''}
+      ${job.discount.likely ? line(standalone || groups.every(g => g.settings.discount === s.discount) ? `Discount (${pctOf(s.discount)} off labor)` : 'Discount', -job.discount.likely) : ''}
+      ${line(groups.every(g => g.settings.taxRate === s.taxRate) ? `Tax (${pctOf(s.taxRate)} on materials)` : 'Tax on materials', job.tax)}
       ${line('Total', job.price.likely, 'tot')}</tbody></table>
     ${scheduleHtml(job)}
-    <p class="sm-note">Materials are the trim boards and the supplies to install and finish them (nails, adhesive, caulk, filler, primer, paint, protection). Labor is each room's hours at ${cents(s.laborRate).replace(/\.00$/, '')} an hour.${items ? ' Other work is priced per item in the room.' : ''}</p>
+    <p class="sm-note">Labor uses each project's hours and rate.${groups.every(g => g.settings.laborRate === s.laborRate) ? ' The rate is ' + cents(s.laborRate).replace(/\.00$/, '') + ' per hour.' : ''}${items ? ' Other work carries an installed price.' : ''}</p>
   </section></div>`;
-  const css = `@page { size: letter; margin: 0.6in 0.7in; }
+  const css = `@page { size: letter ${groups.length > 2 ? 'landscape' : 'portrait'}; margin: 0.6in 0.55in; }
 .sm { font: 11pt/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #1a1a1a; background: #fff; }
-.sm-page { max-width: 7in; margin: 0 auto; padding: 0.4in 0; }
+.sm-page { max-width: ${groups.length > 2 ? '9.8in' : '7.4in'}; margin: 0 auto; padding: 0.4in 0; }
 .sm-biz { font-weight: 600; margin-bottom: 14px; } .sm-k { font-size: 9pt; letter-spacing: .12em; text-transform: uppercase; color: #8a5a1c; }
 .sm h1 { font-size: 18pt; margin: 4px 0 2px; color: #1a1a1a; } .sm-sub { color: #555; margin-bottom: 26px; }
 .sm-t { width: 100%; border-collapse: collapse; } .sm-t th, .sm-t td { padding: 7px 8px; border-bottom: 1px solid #ddd; text-align: left; color: #1a1a1a; }
-.sm-t th { font-size: 9pt; text-transform: uppercase; letter-spacing: .06em; color: #555; border-bottom: 1.5px solid #1a1a1a; }
-.sm-t .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .sm-t tfoot td { font-weight: 600; border-top: 1.5px solid #1a1a1a; border-bottom: 0; }
+.sm-t th { font-size: 8.2pt; text-transform: uppercase; letter-spacing: .06em; color: #555; border-bottom: 1.5px solid #1a1a1a; }
+.sm-t tr { break-inside: avoid; } .sm-t .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .sm-t th.r { white-space: normal; } .sm-t tfoot td { font-weight: 600; border-top: 1.5px solid #1a1a1a; border-bottom: 0; }
+.sm-comparison { margin-bottom: 12px; } .sm-comparison th[scope=row] { font-family: inherit; color: #222; text-transform: none; letter-spacing: 0; font-size: 10pt; font-weight: 500; border-bottom: 1px solid #ddd; } .sm-comparison .sm-group { text-align: center; border-left: 1px solid #ddd; } .sm-comparison tr > :nth-child(3n+2) { border-left: 1px solid #ddd; } .sm-note.sm-hours-note { margin-top: 5px; }
 .sm h2 { font-size: 12pt; margin: 34px 0 8px; color: #1a1a1a; } .sm-sum { width: 55%; margin-left: auto; } .sm-sum td { border-bottom: 1px solid #eee; }
 .sm-sum tr.tot td { font-weight: 700; font-size: 12.5pt; border-top: 1.5px solid #1a1a1a; border-bottom: 0; }
 .sm-note { color: #666; font-size: 9pt; margin-top: 28px; }
-@media print { .sm-page { padding: 0; } .sm-t th, .sm-t td { padding: 5px 8px; } .sm h2 { margin: 22px 0 6px; } .sm-sub { margin-bottom: 16px; } .sm-sched { margin-top: 22px; } .sm-note { margin-top: 16px; } }
-.sm-sched { margin-top: 34px; break-inside: avoid; } .sm-sched .sm-when { color: #555; margin: -2px 0 10px; }
+@media print { .sm-page { padding: 0; } .sm-t th, .sm-t td { padding: 5px 6px; } .sm h2 { margin: 22px 0 6px; } .sm-sub { margin-bottom: 16px; } .sm-sched { margin-top: 22px; } .sm-note { margin-top: 16px; } }
+.sm-sched { margin-top: 34px; } .sm-sched .sm-when { color: #555; margin: -2px 0 10px; }
 .sm-g { display: grid; grid-template-columns: 1.9in 0.45in minmax(0, 1fr); align-items: center; font-size: 9.5pt; }
 .sm-g > div { padding: 5px 0; border-bottom: 1px solid #eee; } .sm-g .sm-gh { border-bottom: 1.5px solid #1a1a1a; font-size: 8pt; text-transform: uppercase; letter-spacing: .06em; color: #555; }
 .sm-g .r { text-align: right; padding-right: 10px; font-variant-numeric: tabular-nums; }
@@ -195,11 +275,11 @@ export function summaryHtml(job, prop) {
 function scheduleHtml(job) {
   const sched = job.schedule, rows = sched.rows.filter(r => sched.sched[r.id]);
   if (!rows.length || !sched.days) return '';
-  const root = job.root, origin = root.startDate || ws.data.settings.programStart || isoToday();
+  const root = job.root, origin = job.origin || root.startDate || ws.data.settings.programStart || isoToday();
   const cols = Math.max(sched.days, 1), pctOf = n => (n / cols * 100).toFixed(3) + '%';
   const day = n => new Date(workday(origin, n) + 'T12:00:00');
   const short = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const every = cols <= 15 ? 1 : 0;   // a label on every day while they fit, else on Mondays
+  const every = cols <= 10;   // a label on every day while they fit, else on Mondays
   let axis = '', grid = '';
   for (let n = 0; n < cols; n++) {
     const d = day(n), mon = d.getDay() === 1 || n === 0;
@@ -208,7 +288,7 @@ function scheduleHtml(job) {
   }
   const line = r => {
     const s = sched.sched[r.id], label = r.kind === 'trim' ? r.name : (r.room ? r.room.name + ': ' : '') + r.name;
-    return `<div>${esc(label)}</div><div class="r">${r.durationDays}</div><div class="sm-track">${grid}<span class="sm-bar ${r.kind === 'trim' ? '' : 'item'}" style="left:${pctOf(s.es)};width:${pctOf(s.ef - s.es)}">${esc(short(day(Math.floor(s.es + 1e-9))))}</span></div>`;
+    return `<div>${esc(label)}</div><div class="r">${+r.durationDays.toFixed(2)}</div><div class="sm-track">${grid}<span class="sm-bar ${r.kind === 'trim' ? '' : 'item'}" style="left:${pctOf(s.es)};width:${pctOf(s.ef - s.es)}">${s.ef - s.es >= 1 ? esc(short(day(Math.floor(s.es + 1e-9)))) : ''}</span></div>`;
   };
   const fmtLong = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   return `<section class="sm-sched"><h2>Schedule</h2><p class="sm-when">${esc(fmtLong(day(0)))} to ${esc(fmtLong(day(cols - 1)))} · ${plural(cols, 'working day')}, Monday to Friday</p>

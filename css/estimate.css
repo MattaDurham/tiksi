@@ -355,3 +355,16 @@ html.touch #view .es-items .row-del { min-width: 44px; min-height: 44px; }
 .es-menu button:hover, .es-menu button:focus { background: var(--accent-soft); outline: none; }
 .es-rooms .row-del, .es-sup .row-del, .es-labor .row-del { background: none; border: 0; color: var(--faint); font-size: 16px; cursor: pointer; padding: 2px 6px; }
 .es-rooms .row-del:hover, .es-sup .row-del:hover, .es-labor .row-del:hover { color: var(--red); }
+
+/* Program checkboxes stay beside their project name without making the project link a toggle. */
+.program-nav { display: flex; align-items: center; padding-inline-start: 8px; }
+.program-nav > .es-job { flex: 1; min-width: 0; }
+.program-check { margin: 0 7px 0 0; vertical-align: middle; accent-color: var(--accent); cursor: pointer; }
+.program-choice { display: inline-flex; align-items: center; white-space: nowrap; }
+.si-components { display: flex; justify-content: end; gap: 8px; text-align: left; }
+.si-components label, .si-components > span { display: grid; align-content: start; gap: 3px; white-space: nowrap; }
+.si-components small { color: var(--dim); }
+.jd-selection { padding: 7px 10px 10px; }
+.jd-selection ul { margin: 6px 0 0; padding-inline-start: 16px; }
+.jd-selection li { padding-block: 2px; }
+.jd-selection small { display: block; color: var(--dim); }
