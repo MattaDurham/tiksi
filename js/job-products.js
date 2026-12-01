@@ -30,7 +30,7 @@ export function storeItems(pid) {
   for (const l of lengths) {
     const lenIn = l.in != null ? l.in : null;
     out.push({ key: pid + '@' + (lenIn != null ? lenIn : 'each'), pid, lenIn, how: 'length', price: l.price, unit: 'ea', item: l.item || c.sku || '', url: l.url || c.url || '',
-      seen: d ? SEEN_STOCK : SEEN_CATALOG });
+      seen: d ? SEEN_STOCK : c.priceCheckedAt || SEEN_CATALOG });
   }
   if (d && (d.sold === 'foot' || d.sold === 'both')) out.push({ key: pid + '@foot', pid, lenIn: null, how: 'foot', price: d.per_ft, unit: 'lf', item: d.foot_item || '', url: d.foot_url || '', seen: SEEN_STOCK });
   return out;
@@ -50,7 +50,7 @@ function recordFor(it, prop) {
   const len = it.how === 'foot' ? 'cut to length by the foot' : it.lenIn != null ? feetInches(it.lenIn) + ' board' : '';
   return {
     id: 'prod-' + it.key.replace(/[^a-z0-9]+/gi, '-').toLowerCase(),
-    name: [c.short, len].filter(Boolean).join(', '), brand: c.brand || '', model: c.model || '', category: 'lumber',
+    name: [c.short, len].filter(Boolean).join(', '), brand: c.brand || '', model: c.model || '', category: 'Moldings and trim',
     url: it.url, manufacturerUrl: '', price: it.price, unit: it.unit, imageUrl: '', itemIds: [], documents: [],
     specs: [c.size, c.material, c.finish, c.title].filter(Boolean).join('. '),
     notes: [it.item ? `${c.store}: ${it.item}.` : '', c.evidence || '', (STOCK[it.pid] || {}).evidence || ''].filter(Boolean).join(' '),
@@ -58,6 +58,22 @@ function recordFor(it, prop) {
     priceSourceUrl: it.url, priceCheckedAt: it.seen,
     priceHistory: [{ price: it.price, unit: it.unit, sourceUrl: it.url, checkedAt: it.seen, how: 'store page, trim research' }],
   };
+}
+
+// Attach catalog stock to the property, preserving prices already kept in PRODUCTS.
+export function registerTrimItems(items, prop) {
+  let changed = 0;
+  for (const it of items) {
+    const record = productForKey(it.key);
+    if (!record) {
+      ws.data.products.push(recordFor(it, prop));
+      changed++;
+    } else if (prop && !record.propertyIds?.includes(prop.id)) {
+      record.propertyIds = [...(record.propertyIds || []), prop.id];
+      changed++;
+    }
+  }
+  return changed;
 }
 
 // Make the PRODUCTS records a job's boards are missing, and keep each with the property. Returns
@@ -69,10 +85,7 @@ export function ensureBoardProducts(trim, prop) {
     for (const it of storeItems(b.pid)) {
       const used = it.how === 'foot' ? b.lines.some(l => l.how === 'foot') : b.lines.some(l => l.how !== 'foot' && it.lenIn != null && Math.abs(l.lenIn - it.lenIn) < 0.01) || (it.lenIn == null && b.lines.length);
       if (!used) continue;
-      const r = productForKey(it.key);
-      if (r) { if (prop) { r.propertyIds = Array.isArray(r.propertyIds) ? r.propertyIds : []; if (!r.propertyIds.includes(prop.id)) { r.propertyIds.push(prop.id); made++; } } continue; }
-      ws.data.products.push(recordFor(it, prop));
-      made++;
+      made += registerTrimItems([it], prop);
     }
   }
   return made;

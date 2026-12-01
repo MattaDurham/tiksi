@@ -15,9 +15,10 @@ export const PARTS = [
   { id: 'products', label: 'PRODUCTS', icon: 'products', load: () => import('./products.js'), addr: '#/products' },
   { id: 'materials', label: 'MATERIALS', icon: 'materials', load: () => import('./materialsview.js'), addr: '#/materials' },
   { id: 'trim', label: 'TRIM CATALOG', icon: 'ruler', load: () => import('./trim-catalog-view.js'), addr: '#/trim-catalog' },
+  { id: 'compare', label: 'COMPARE TRIM', icon: 'ruler', load: () => import('./trim-options.js'), addr: '#/trim-options' },
   { id: 'find', label: 'FIND A PRODUCT', icon: 'search', load: () => import('./research.js'), addr: '#/research' },
 ];
-export const partOf = hash => /^#\/materials/.test(hash) ? 'materials' : /^#\/trim-catalog/.test(hash) ? 'trim' : /^#\/research/.test(hash) ? 'find' : 'products';
+export const partOf = hash => hash.startsWith('#/trim-options') ? 'compare' : /^#\/materials/.test(hash) ? 'materials' : /^#\/trim-catalog/.test(hash) ? 'trim' : /^#\/research/.test(hash) ? 'find' : 'products';
 
 const view = hub({
   label: 'Products', parts: PARTS, partOf,
