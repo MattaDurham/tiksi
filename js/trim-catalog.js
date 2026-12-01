@@ -472,7 +472,7 @@ export const TRIM_CATALOG = [
  {
   "id": "hd-90297-96192c",
   "style": "chair-rail",
-  "profile": "chair-flat",
+  "profile": "chair-double-bead",
   "short": "Wide chair rail 3 in",
   "title": "90297 3/4 in. x 3 in. x 96 in. Primed MDF Chair Rail Moulding (1-Piece - 8 Total Linear Feet)",
   "brand": "Builders Choice",
@@ -481,6 +481,7 @@ export const TRIM_CATALOG = [
   "sku": "Internet #205576662; Store SKU #1001018321",
   "url": "https://www.homedepot.com/p/Builders-Choice-90297-3-4-in-x-3-in-x-96-in-Primed-MDF-Chair-Rail-Moulding-1-Piece-8-Total-Linear-Feet-90297-96192C/205576662",
   "price": 25.78,
+  "priceCheckedAt": "2026-12-01",
   "priceUnit": "each",
   "length": "96 in (8 ft) piece",
   "material": "MDF",
@@ -488,9 +489,9 @@ export const TRIM_CATALOG = [
   "T": 0.01905,
   "W": 0.0762,
   "size": "3/4 x 3 in",
-  "profileText": "Wide 3 in chair rail; exact face shape not confirmed (Alexandria Designers Selection profile 90297)",
-  "evidence": "Seen on the store page 2026-11-13: HD page data: title, brand, model, SKU, dims, material, finish; price from search-engine snippet (unverified); profile unknown",
-  "notes": "Dimensions, material, model from HD page data (documented). Price $25.78 from a search-engine snippet, not the live HD page (unverified). Profile shape unknown; check the image before using as a 'flat' rail. 4-pack: HD 331518817."
+  "profileText": "Two rounded beads separated by a cove, with narrow fillets at the edges. Section approximated from the store silhouette.",
+  "evidence": "Home Depot listing and section image reviewed 2026-12-01. Price $25.78 per 8 ft board.",
+  "notes": "Confirm stock and local price before ordering."
  },
  {
   "id": "hd-1m1x4-96096c",
@@ -1403,6 +1404,27 @@ TRIM_CATALOG.unshift({
   profileText: 'Flat-panel Shaker wainscot: square-edge 1x boards (a wider top rail, a bottom rail and stiles) over the wall, which shows as the recessed panels',
   evidence: "Proposed assembly of two stock boards of one family seen on the Lowe's pages 2026-11-17 (RELIABILT L51844412 and L51844612). Joinery inferred: butt joints, boards nailed and glued to the wall.",
   notes: 'Each piece is bought as its own board; see the parts. The panels are the painted wall.',
+});
+
+TRIM_CATALOG.push({
+  id: 'hd-fara-9000', style: 'chair-rail', profile: 'chair-colonial', short: 'Oak colonial chair rail 2-5/8 in',
+  title: 'House of Fara 9000 solid oak colonial chair rail', brand: 'House of Fara', model: '9000',
+  store: 'Home Depot', sku: 'Internet #203116494', url: 'https://www.homedepot.com/p/203116494',
+  specUrl: 'https://houseoffara.com/files/brochure-solid-oak-mouldings.pdf',
+  price: 29.94, priceUnit: 'each', priceCheckedAt: '2026-12-01', length: '8 ft board', material: 'Solid oak',
+  finish: 'Unfinished', W: 2.625 * IN, T: .75 * IN, size: '3/4 x 2-5/8 in',
+  evidence: 'House of Fara solid oak brochure, model 9000. Online Home Depot board price reviewed 2026-12-01.',
+  profileText: 'Colonial ogee, shown with an approximate section. Requires finishing.',
+});
+
+TRIM_CATALOG.push({
+  id: 'hd-hlpo10608x', style: 'baseboard', profile: 'flat', short: 'Square poplar base 5-1/2 in',
+  title: 'Builders Choice S4S poplar board, proposed as square baseboard', brand: 'Builders Choice', model: 'HLPO10608X',
+  store: 'Home Depot', sku: 'Internet #206201568', url: 'https://www.homedepot.com/p/206201568',
+  price: 31.15, priceUnit: 'each', priceCheckedAt: '2026-12-01', length: '8 ft board', material: 'Solid poplar',
+  finish: 'Unfinished', W: 5.5 * IN, T: .75 * IN, size: '3/4 x 5-1/2 in',
+  evidence: 'Clear S4S poplar, online Home Depot board price reviewed 2026-12-01.',
+  profileText: 'Square-edge board. Verify actual thickness at adjoining casings and allow for priming.',
 });
 
 const byId = new Map([...TRIM_CATALOG, ...TRIM_STOCK].map(p => [p.id, p]));

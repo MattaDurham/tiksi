@@ -156,13 +156,14 @@ onWorkspaceReplace(() => { rev++; });
 const trimMemo = new Map(), jobMemo = new Map();
 
 // The trim estimate of a job's drawn sections, or null when it has none.
-export function trimOf(p, include) {
-  const root = rootOf(p), prop = propOf(root);
+export function trimOf(p, include, scenario) {
+  const root = rootOf(p), prop = scenario?.property || propOf(root);
+  const memo = scenario?.trims || trimMemo;
   if (!root || !prop || !(prop.trims || []).length) return null;
   const s = jobSettings(root);
   const ids = new Set(treeOf(root).filter(x => !include || include(x)).map(x => x.id));
   const key = [rev, s.laborRate, s.sparePerMoulding, JSON.stringify(root.job || {}), [...ids].join(',')].join('|');
-  const hit = trimMemo.get(root.id);
+  const hit = memo.get(root.id);
   if (hit && hit.key === key && hit.data === ws.data) return hit.value;
   const sections = (prop.trims || []).filter(t => t.projectId && ids.has(t.projectId));
   let value = null;
@@ -198,7 +199,7 @@ export function trimOf(p, include) {
       value = { error: String(e && e.message || e), sectionIds: sections.map(t => t.id), sections };
     }
   }
-  trimMemo.set(root.id, { key, data: ws.data, value });
+  memo.set(root.id, { key, data: ws.data, value });
   return value;
 }
 
@@ -326,14 +327,14 @@ function supplyRows(root, trim, tree) {
   return { rows: [...rows.values()], removed };
 }
 
-function jobSupplyOrder(root, trim, tree) {
+function jobSupplyOrder(root, trim, tree, scenario) {
   const stock = new Map();
   if (tree.some(x => x.selected)) for (const prior of ws.data.projects) {
     if (prior.id === root.id) break;
     if (prior.parentId || prior.propertyId !== root.propertyId) continue;
     const selected = treeOf(prior).filter(x => x.selected);
     if (!selected.length) continue;
-    const draw = trimOf(prior, x => x.selected);
+    const draw = trimOf(prior, x => x.selected, scenario);
     for (const row of supplyRows(prior, draw, selected).rows) allocateSupply(row, stock);
   }
   const { rows, removed } = supplyRows(root, trim, tree);
@@ -342,13 +343,14 @@ function jobSupplyOrder(root, trim, tree) {
 
 // The whole job. Rooms: [{ key, name, project, trim: [estimate rooms], items, materials, supplies,
 // hours, labor, items$, cost, days, ...priced }]; other: the top-level project's own items.
-export function jobOf(p) {
+export function jobOf(p, scenario) {
   const root = rootOf(p);
   if (!root) return null;
   const s = jobSettings(root);
-  const trim = trimOf(root);
+  const trim = trimOf(root, null, scenario);
+  const memo = scenario?.jobs || jobMemo;
   const key = [rev, ws.data, JSON.stringify(root.job || {})].join('|');
-  const hit = jobMemo.get(root.id);
+  const hit = memo.get(root.id);
   if (hit && hit.key === key && hit.data === ws.data && hit.trim === trim) return hit.value;
 
   const tree = treeOf(root);
@@ -371,8 +373,8 @@ export function jobOf(p) {
   const supplyCosts = new Map();
   let order;
   for (const group of partitions) {
-    const draw = group.length === tree.length ? okTrim : trimOf(root, x => group.includes(x));
-    const groupOrder = jobSupplyOrder(root, draw, group);
+    const draw = group.length === tree.length ? okTrim : trimOf(root, x => group.includes(x), scenario);
+    const groupOrder = jobSupplyOrder(root, draw, group, scenario);
     order ||= groupOrder;
     const parts = rooms.filter(r => group.includes(r.project)).map(r => ({ key: r.key, items: r.items, trim: r.trim }));
     if (group.includes(root)) parts.push({ key: root.id, items: otherItems, trim: [] });
@@ -419,7 +421,7 @@ export function jobOf(p) {
     ...jobAmounts([...rooms, other]),
   };
   job.schedule = jobSchedule(job);
-  jobMemo.set(root.id, { key, data: ws.data, trim, value: job });
+  memo.set(root.id, { key, data: ws.data, trim, value: job });
   return job;
 }
 
@@ -515,3 +517,13 @@ export const addSupply = (p, fields = {}) => {
   return editSupplies(p, x => { x.added.push({ id, product: String(fields.product || 'New supply').slice(0, 200), category: 'added', package: String(fields.package || ''), packages: amount(fields.packages) ?? 1, price: amount(fields.price) ?? 0 }); }) ? id : null;
 };
 export const renameSupply = (p, id, product) => editSupplies(p, x => { const a = x.added.find(y => y.id === id); if (!a) return false; a.product = String(product || '').trim().slice(0, 200) || 'Supply'; });
+
+export function selectedJobGroups(projects, scenario) {
+  return projects.filter(p => !p.parentId).flatMap(root => {
+    const job = jobOf(root, scenario);
+    const rooms = job.rooms.filter(r => r.project.selected);
+    if (!root.selected && !job.tree.some(p => p.selected)) return [];
+    const other = root.selected ? job.other : { items: [], ...jobAmounts([]) };
+    return [{ ...job, rooms, other, ...jobAmounts([...rooms, other]) }];
+  });
+}

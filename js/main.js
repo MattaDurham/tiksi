@@ -77,6 +77,7 @@ const VIEWS = {
   materials: productsHub,
   research: productsHub,
   'trim-catalog': productsHub,
+  'trim-options': productsHub,
   estimate,
   projects: estimate,
   budget: estimate,
@@ -87,7 +88,7 @@ const VIEWS = {
 };
 
 // The tab an address belongs to.
-const TAB_OF = { measure: 'photos', reconstruct: 'photos', materials: 'products', research: 'products', 'trim-catalog': 'products', projects: 'estimate', budget: 'estimate', sheets: 'documents' };
+const TAB_OF = { measure: 'photos', reconstruct: 'photos', materials: 'products', research: 'products', 'trim-catalog': 'products', 'trim-options': 'products', projects: 'estimate', budget: 'estimate', sheets: 'documents' };
 
 let currentView = null;
 let currentName = '';

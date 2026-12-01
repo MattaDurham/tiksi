@@ -34,6 +34,8 @@ const SHAPES = {
   'base-cap': [[0, 0], [0, 1], [.3, 1], [.45, .9], [.6, .7], [.72, .62], [.85, .55], [.95, .42], [1, .25], [1, 0]],
   // Colonial chair rail (WM 297 family): beads and an ogee, fullest a third of the way down.
   'chair-colonial': [[0, 0], [0, .3], [.08, .45], [.16, .5], [.22, .7], [.3, .9], [.4, 1], [.52, 1], [.58, .9], [.62, .8], [.7, .72], [.8, .68], [.88, .56], [.95, .4], [1, .25], [1, 0]],
+  // Profile 90297, sampled up the face from the supplier's section silhouette.
+  'chair-double-bead': [[0,0],[0,.32],[.03,.34],[.06,.44],[.08,.5],[.09,.5],[.10,.57],[.14,.65],[.18,.69],[.21,.68],[.24,.63],[.26,.55],[.29,.59],[.35,.63],[.40,.62],[.46,.56],[.50,.50],[.54,.50],[.57,.55],[.60,.68],[.65,.69],[.67,.81],[.71,.94],[.75,1],[.79,1],[.83,.95],[.87,.85],[.90,.68],[.95,.67],[.97,.45],[1,.31],[1,0]],
   // Modern chair rail: a flat face with both long edges rounded.
   'chair-flat': [[0, 0], [0, .62], [.06, .88], [.14, 1], [.86, 1], [.94, .88], [1, .62], [1, 0]],
   // Picture rail: a hook lip along the top for picture hooks, a cove beneath.
@@ -79,7 +81,7 @@ const CROWN = {
 export const PROFILE_NAMES = {
   flat: 'Square edge (S4S)', eased: 'Eased edge', 'colonial-base': 'Colonial', 'ranch-base': 'Ranch', 'craftsman-base': 'Craftsman',
   'stepped-base': 'Modern stepped', 'bullnose-base': 'Rounded top', shoe: 'Base shoe', 'quarter-round': 'Quarter round', 'base-cap': 'Base cap',
-  'chair-colonial': 'Colonial', 'chair-flat': 'Modern flat', 'picture-rail': 'Picture rail', 'wainscot-cap': 'Rabbeted cap',
+  'chair-colonial': 'Colonial', 'chair-double-bead': 'Double bead', 'chair-flat': 'Modern flat', 'picture-rail': 'Picture rail', 'wainscot-cap': 'Rabbeted cap',
   'panel-ogee': 'Ogee panel', 'panel-bead': 'Bead panel', 'panel-step': 'Stepped panel', 'v-plank': 'V-groove', 'bead-plank': 'Beaded',
   reed: 'Fluted', 'raised-bevel': 'Raised bevel', 'crown-colonial': 'Colonial crown', 'crown-cove': 'Cove crown', 'crown-stepped': 'Stepped crown',
   'crown-traditional': 'Traditional crown', 'crown-attica': 'Attica crown', 'crown-nestor': 'Nestor crown', 'crown-fascia': 'Square fascia and cap',

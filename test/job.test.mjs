@@ -343,3 +343,23 @@ test('project documents use the selected work and group each project on the same
   for (const p of store.ws.data.projects) p.selected = false;
   assert.equal(docs.selectedDocumentJobs(store.ws.data.projects, '2026-12-07'), null);
 });
+
+test('a material alternative equals a proposal with that substitution, leaving the current quote intact', async () => {
+  const { trimQuote } = await import('../js/trim-options.js');
+  const { catalogItem } = await import('../js/trim-catalog.js');
+  const { prop, den } = setup();
+  den.selected = false;
+  const projects = store.ws.data.projects;
+  const sections = prop.trims.filter(t => t.projectId !== den.id);
+  const old = sections[0].product, replacement = catalogItem('hd-10000558');
+  const proposal = () => Math.round(docs.selectedDocumentJobs(projects, '2026-01-05').price.likely * 100) / 100;
+  const base = proposal();
+  assert.equal(trimQuote(prop, projects, sections, catalogItem(old)), base);
+  const alternate = trimQuote(prop, projects, sections, replacement);
+  assert.ok(sections.every(t => t.product === old));
+  assert.equal(proposal(), base);
+  for (const t of sections) t.product = replacement.id;
+  store.touch();
+  assert.notEqual(alternate, base);
+  assert.equal(alternate, proposal());
+});

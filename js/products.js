@@ -1,3 +1,5 @@
+import { catalogItem } from './trim-catalog.js';
+import { trimCutaway } from './trim-previews.js';
 import { keepRemoved } from './recovery.js';
 import { referencedProductIds } from './evidence.js';
 // Product registry: researched products with vendor and manufacturer links, specs, prices
@@ -10,6 +12,8 @@ import { diskWorkspace } from './disk-workspace.js';
 import { openedWords } from './open-words.js';
 
 const CATEGORIES = ['appliance', 'plumbing', 'lighting', 'flooring', 'tile', 'cabinetry', 'hardware', 'hvac', 'electrical', 'lumber', 'windows-doors', 'paint', 'other'];
+const TRIM_FILTER = 'Moldings and trim';
+const isMoulding = p => !!p.trimStock || /\b(mouldings?|moldings?|trim|baseboards?|chair rails?|casings?)\b/i.test([p.category, p.name].join(' '));
 const STALE_DAYS = 90;
 const TERMINAL = new Set(['completed', 'partial', 'failed', 'cancelled']);
 const STATUS_FILTERS = [
@@ -196,8 +200,9 @@ function render() {
   const scoped = d.products.filter(inScope);
   const counts = {};
   for (const p of scoped) counts[p.category] = (counts[p.category] || 0) + 1;
+  counts[TRIM_FILTER] = scoped.filter(isMoulding).length;
   const products = scoped.filter(p => {
-    if (catFilter && p.category !== catFilter) return false;
+    if (catFilter === TRIM_FILTER ? !isMoulding(p) : catFilter && p.category !== catFilter) return false;
     if (!matchesStatus(p)) return false;
     if (query) {
       const q = query.toLowerCase();
@@ -225,6 +230,7 @@ function render() {
         <select id="prod-status" class="tb-select" aria-label="Filter by status">
           ${STATUS_FILTERS.map(([v, label]) => `<option value="${v}" ${v === statusFilter ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}
         </select>
+        <a class="btn small" href="#/trim-options">COMPARE TRIM</a>
         <span class="sp"></span>
         <span class="mono faint prod-count">${products.length} shown</span>
       </div>
@@ -264,13 +270,14 @@ function render() {
 }
 
 function prodCard(p) {
+  const trim = typeof p.trimStock === 'string' && catalogItem(p.trimStock.split('@')[0]);
   const links = workLinks(p);
   const { vendor, maker } = productLinks(p);
   const vendorUrl = safeResearchUrl(vendor), makerUrl = safeResearchUrl(maker);
   const checked = priceSource(p).checkedAt;
   const stale = p.price && daysSince(checked) > STALE_DAYS;
   return `<div class="card prod-card clickable ${p.id === editingId ? 'active' : ''}" data-edit="${escapeHtml(p.id)}">
-    <div class="p-img">${p.imageUrl ? `<img src="${escapeHtml(p.imageUrl)}" loading="lazy" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'IMAGE DID NOT LOAD'}))">` : `<span class="ph">${icon('image')}NO IMAGE</span>`}</div>
+    <div class="p-img">${p.imageUrl ? `<img src="${escapeHtml(p.imageUrl)}" loading="lazy" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'IMAGE DID NOT LOAD'}))">` : trim ? trimCutaway(trim) : `<span class="ph">${icon('image')}NO IMAGE</span>`}</div>
     <div class="p-name">${escapeHtml(p.name)}</div>
     <div class="p-meta">${escapeHtml([p.brand, p.model].filter(Boolean).join(' '))}</div>
     <div class="p-chips">

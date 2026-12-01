@@ -10,7 +10,7 @@
 // Printed from the browser (PRINT, then Save as PDF for a PDF with real text).
 
 import { ws, touch, onChange, activeProperty, propertyProjects, itemPriced, escapeHtml, fmtMoney, fmtDate, isoToday } from './store.js';
-import { jobOf, jobAmounts, trimForBook } from './job.js';
+import { selectedJobGroups, jobAmounts, trimForBook } from './job.js';
 import { programSchedule, workday, wholeDays } from './program.js';
 import { trimPackageHtml } from './trim-package-doc.js';
 import { trimStyle } from './trims.js';
@@ -40,13 +40,7 @@ export function unmount() { clearTimeout(timer); if (off) off(); off = null; el 
 const termsOf = root => ({ ...PROPOSAL_DEFAULTS, ...(root.proposal || {}) });
 
 export function selectedDocumentJobs(projects, start) {
-  const groups = projects.filter(p => !p.parentId).flatMap(root => {
-    const job = jobOf(root);
-    const rooms = job.rooms.filter(r => r.project.selected);
-    if (!root.selected && !job.tree.some(p => p.selected)) return [];
-    const other = root.selected ? job.other : { items: [], ...jobAmounts([]) };
-    return [{ ...job, rooms, other, ...jobAmounts([...rooms, other]) }];
-  });
+  const groups = selectedJobGroups(projects);
   if (!groups.length) return null;
   const { plans } = programSchedule(projects, start);
   const offset = plans.length ? Math.min(...plans.map(x => x.offset)) : 0;
