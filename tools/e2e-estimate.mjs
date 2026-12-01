@@ -303,6 +303,9 @@ try {
 
   console.log('\n[documents] the summary, the trim package and the proposal');
   await page.locator('#rail [data-view="documents"]').click();
+  await page.locator('.jd-paper .pp').waitFor();
+  check(await page.locator('.jd-paper .pp').getByText('Materials and supplies combined').count() === 1, 'Summary shows combined pricing');
+  await page.click('[data-doc="details"]');
   await page.waitForSelector('.sm');
   const sum = await page.locator('.sm').textContent(), jd = await job();
   check(!/Discount/.test(sum) && /Tax \(/.test(sum) && sum.includes(jd.cents), `the summary gives each room, the tax and the estimate's total ${jd.cents}, and no discount line without a discount`);
@@ -341,7 +344,7 @@ try {
     s.touch();
   });
   await page.goto(url + '/#/documents?job');
-  await page.locator('[data-doc="summary"]').click();
+  await page.locator('[data-doc="details"]').click();
   await page.getByRole('columnheader', { name: 'Additional hours' }).waitFor();
   const matrix = page.locator('.sm-comparison tbody');
   check(await matrix.locator('tr').filter({ hasText: 'Study' }).count() === 1, 'the same room appears once across the two project column groups');
