@@ -152,7 +152,7 @@ test('the proposal carries the job\'s price and dates, and leaves unpriced lines
   root.proposal = { client: 'A. Client', deposit: 0.25 };
   const j = J.jobOf(root);
   const { html } = docs.proposalHtml(j, store.activeProperty());
-  const price = store.fmtMoney(Math.round(j.price.likely));
+  const price = j.price.likely.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   assert.ok(html.includes(price), 'the price');
   assert.ok(html.includes('Synthetic Builders') && html.includes('A. Client'));
   assert.ok(html.includes(store.fmtDate(P.workday('2026-12-07', j.schedule.days - 1))), 'the last working day');
@@ -335,17 +335,37 @@ test('project documents use the selected work and group each project on the same
   const selected = docs.selectedDocumentJobs(store.ws.data.projects, '2026-12-07');
   assert.deepEqual(selected.groups.map(j => j.root.name), ['Trim', 'Paint']);
   near(selected.price.likely, P.programTotals(store.ws.data.projects).likely, 'same totals as Estimate');
-  const { html } = docs.summaryHtml(selected, prop);
+  const { html } = docs.detailHtml(selected, prop);
   assert.match(html, /Additional hours/);
   assert.match(html, /scope="row">Study<\/th>.*\$50\.00/);
   assert.doesNotMatch(html, /scope="row">Den<\/th>|scope="row">Study paint<\/th>/);
   const scope = docs.proposalHtml(selected, prop).html;
   assert.match(scope, /Fit the rail &amp; return\./);
   assert.match(scope, /Prepare and paint study/);
+  assert.doesNotMatch(scope, /Project subtotal|Selected projects|Additional hours/);
+  const clientSummary = docs.summaryHtml(selected, prop).html;
+  assert.match(clientSummary, /Materials and supplies combined/);
+  assert.match(clientSummary, /Payment schedule/);
+  assert.doesNotMatch(clientSummary, /Client signature|sm-comparison/);
   assert.match(scope, /Protect each work area\./);
   assert.doesNotMatch(scope, /One project only\./);
   assert.doesNotMatch(scope, /Measure and order|<b>Den<\/b>/);
   assert.equal(selected.schedule.days, J.jobOf(study).rooms[0].days + 3);
   for (const p of store.ws.data.projects) p.selected = false;
   assert.equal(docs.selectedDocumentJobs(store.ws.data.projects, '2026-12-07'), null);
+});
+
+test('client papers group a repeated scope statement by selected locations', () => {
+  const { prop, study, den } = setup();
+  study.proposal = { scopeStatements: ['Fit the rail.', 'Fit the sill.'] };
+  den.proposal = { scopeStatements: ['Fit the rail.'] };
+  const render = () => docs.summaryHtml(docs.selectedDocumentJobs(store.ws.data.projects, '2026-12-07'), prop).html;
+  assert.match(render(), /Study and Den<\/h3><p>Fit the rail\.<\/p>/);
+  assert.match(render(), /<h3>Study<\/h3><p>Fit the sill\.<\/p>/);
+  assert.equal(render().split('Fit the rail.').length, 2);
+  assert.match(render(), /On signing \(30%\)/);
+  den.selected = false;
+  store.touch();
+  assert.match(render(), /<h3>Study<\/h3><p>Fit the rail\. Fit the sill\./);
+  assert.doesNotMatch(render(), /Study and Den/);
 });

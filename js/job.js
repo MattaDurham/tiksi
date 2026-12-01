@@ -286,6 +286,7 @@ function scopeCosts(items, s) {
 const sumOf = (parts, k) => parts.reduce((t, x) => add3(t, x[k]), zero3());
 export function jobAmounts(parts) {
   return {
+    consumables: parts.reduce((n, r) => n + (r.consumables || 0), 0),
     materials: parts.reduce((n, r) => n + r.materials, 0),
     hours: sumOf(parts, 'hours'), labor: sumOf(parts, 'labor'), itemCost: sumOf(parts, 'itemCost'),
     cost: sumOf(parts, 'cost'), contingency: sumOf(parts, 'contingency'), markup: sumOf(parts, 'markup'),
@@ -369,6 +370,11 @@ export function jobOf(p) {
   }
   const partitions = [tree.filter(p => p.selected), tree.filter(p => !p.selected)].filter(group => group.length);
   const supplyCosts = new Map();
+  const consumableCosts = new Map();
+  function allocate(key, amount, row) {
+    supplyCosts.set(key, (supplyCosts.get(key) || 0) + amount);
+    if (row.costType !== 'material') consumableCosts.set(key, (consumableCosts.get(key) || 0) + amount);
+  }
   let order;
   for (const group of partitions) {
     const draw = group.length === tree.length ? okTrim : trimOf(root, x => group.includes(x));
@@ -384,8 +390,8 @@ export function jobOf(p) {
           n + (it.supplyUse?.[row.id] || 0) * (it.qty ?? 1), 0);
       });
       const total = weights.reduce((n, w) => n + w, 0);
-      if (total) parts.forEach((r, i) => supplyCosts.set(r.key, (supplyCosts.get(r.key) || 0) + row.ext * weights[i] / total));
-      else supplyCosts.set(root.id, (supplyCosts.get(root.id) || 0) + row.ext);
+      if (total) parts.forEach((r, i) => allocate(r.key, row.ext * weights[i] / total, row));
+      else allocate(root.id, row.ext, row);
     }
   }
   const taskById = okTrim && okTrim.labor && okTrim.labor.taskById;
@@ -394,6 +400,7 @@ export function jobOf(p) {
     // of each moulding on the room that buys the most of it (the engine's per-room order share).
     const names = new Set(room.trim.map(r => r.name));
     room.boards = okTrim ? Object.values(okTrim.alloc || {}).filter(a => names.has(a.room)).reduce((n, a) => n + a.qty * a.price, 0) : 0;
+    room.consumables = consumableCosts.get(room.key) || 0;
     room.supplies = supplyCosts.get(room.key) || 0;
     const scope = scopeCosts(room.items, s);
     room.materials = room.boards + room.supplies + scope.materials;
@@ -409,6 +416,7 @@ export function jobOf(p) {
     Object.assign(room, priced(add3(add3(one3(room.materials), room.labor), room.itemCost), room.materials, s, room.labor));
   }
   const other = { items: otherItems, ...scopeCosts(otherItems, s) };
+  other.consumables = consumableCosts.get(root.id) || 0;
   other.supplies = supplyCosts.get(root.id) || 0;
   other.materials += other.supplies;
   Object.assign(other, priced(add3(one3(other.materials), add3(other.labor, other.itemCost)), other.materials, s, other.labor));

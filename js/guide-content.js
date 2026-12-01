@@ -370,11 +370,11 @@ export const chapters = [
     intro: 'DOCUMENTS lays the model out on drawing sheets, the way a layout program sits beside a 3D modeller. Plans, sections, elevations and 3D views are placed at a drawing scale and redraw whenever the model changes, so the set never falls behind the design.',
     caption: 'A sheet with a floor plan cut at 3\'-11", a section through the plan, a 3D view and a door schedule, with the title block down the right edge.',
     steps: [
-      'Open DOCUMENTS and choose NEW SET. A set starts with one sheet on 11 x 17 paper; change the paper, orientation and title block in the panel on the right.',
+      'Open DOCUMENTS, choose DRAWINGS AND FILES, then select an existing set or choose NEW SET. A set starts with one sheet on 11 x 17 paper; change the paper, orientation and title block in the panel on the right.',
       'Use ADD to place a PLAN, SECTION, ELEVATION, 3D VIEW, PHOTO OR PAGE, SCHEDULE or TEXT on the sheet. Drag a view to move it and drag its corner to resize it.',
       'Select a view to set its scale, style, level, cut height or camera. Double-click a model view to adjust it on the sheet: drag to pan, scroll to change the scale, or orbit a 3D view.',
       'Add sheets with ADD SHEET. Drawing numbers run across the set, and section cuts are marked on the plans.',
-      'DOWNLOAD PDF for a copy, or SAVE PDF TO PROJECT to keep it in the property as the next revision. Saved PDFs, uploaded drawings and product documents are listed under SAVED DOCUMENTS.',
+      'Enter a Next issue note in the set inspector and choose SAVE PDF TO PROJECT to keep the next numbered revision. DOWNLOAD DRAFT PDF makes a working copy. Saved PDFs, uploaded drawings and product documents are listed under SAVED DOCUMENTS.',
     ],
     features: [
       ['Live views', 'Plan cuts, sections, elevations and 3D views render from the current model, including imported SketchUp and scan models, every time the model changes.'],
@@ -388,11 +388,11 @@ export const chapters = [
   },
   {
     id: 'job-documents', group: 'Project work', title: 'Print the trim package and the proposal', path: 'DOCUMENTS → PROJECT DOCUMENTS', route: 'documents?job', workspace: 'PROJECT DOCUMENTS', image: 'documents.png',
-    intro: 'Project documents use the selection from Estimate and Schedule. The summary puts each project’s materials, hours and labor side by side by room. It totals the selected work, applies the project labor discounts, and shows the program schedule.',
-    caption: 'The current selection appears on the left, alongside Summary, Trim Package and Proposal.',
+    intro: 'Project documents use the selection from Estimate and Schedule. Summary and Proposal describe the selected work together, state repeated scope once for its locations, and show the combined price and payment schedule. Details retains the room costs, labor hours and schedule.',
+    caption: 'The current selection appears on the left, alongside Summary, Proposal, Details and Trim Package.',
     steps: [
       'Check the projects you want in Estimate or Schedule, then open Documents.',
-      'Use Summary to compare room costs, and Proposal for one combined scope and price. Additional hours show the work planned for each added project.',
+      'Use Summary or Proposal for the client. Open Details to compare room costs and hours across the selected projects.',
       'Use Trim Package for the selected drawn trim, its buy list, cut lists and installer bid form.',
       'Choose Print or Save PDF to make a shareable copy.',
     ],

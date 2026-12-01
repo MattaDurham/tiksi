@@ -3,13 +3,11 @@
 //   TRIM PACKAGE  the book for the carpenter and the yard: summary, options, buy list, each room's
 //                 walls with their boards, cut lists, installer bid form, price build-up, appendices
 //                 (trim-package-doc.js)
-//   SUMMARY       one page for the client: each room's materials, hours and labor, then the
-//                 materials, labor, discount, tax and total
-//   PROPOSAL      one page for the client: the work room by room, the price, the dates, payments,
-//                 what is and is not included, and a place to sign
+//   SUMMARY and PROPOSAL share the client scope, project totals and payment schedule.
+//   DETAILS retains the per-room project comparison, hours and schedule.
 // Printed from the browser (PRINT, then Save as PDF for a PDF with real text).
 
-import { ws, touch, onChange, activeProperty, propertyProjects, itemPriced, escapeHtml, fmtMoney, fmtDate, isoToday } from './store.js';
+import { ws, touch, onChange, activeProperty, propertyProjects, itemPriced, escapeHtml, fmtDate, isoToday } from './store.js';
 import { jobOf, jobAmounts, trimForBook } from './job.js';
 import { programSchedule, workday, wholeDays } from './program.js';
 import { trimPackageHtml } from './trim-package-doc.js';
@@ -19,9 +17,10 @@ import { icon } from './icons.js';
 
 const esc = escapeHtml;
 const DOCS = [
-  ['summary', 'Summary', 'Materials, hours and labor by room and project'],
+  ['summary', 'Summary', 'Scope, totals and payment schedule'],
+  ['proposal', 'Proposal', 'Client scope, price, terms and signature'],
+  ['details', 'Details', 'Materials, hours and labor by room and project'],
   ['package', 'Trim package', 'Buy list, every wall with its boards, cut lists, the installer bid form and the price build-up'],
-  ['proposal', 'Proposal', 'Combined scope, price, dates and signature'],
 ];
 export const PROPOSAL_DEFAULTS = Object.freeze({
   deposit: 0.3, validDays: 30,
@@ -89,7 +88,8 @@ function currentSelection() {
 }
 function docHtml(selection, prop, options) {
   if (docId === 'proposal') return proposalHtml(selection, prop);
-  if (docId === 'summary') return summaryHtml(selection, prop, options);
+  if (docId === 'summary') return summaryHtml(selection, prop);
+  if (docId === 'details') return detailHtml(selection, prop, options);
   const books = selection.groups.flatMap(job => {
     const t = trimForBook(job.root, p => p.selected);
     return t ? [trimPackageHtml(t, { title: prop ? prop.name : job.root.name, propertyName: prop ? prop.name : '',
@@ -173,41 +173,74 @@ function workWords(job, room, includeUnpriced = false) {
   for (const it of room.items) if (includeUnpriced || itemPriced(it)) lines.push(it.name || 'Item');
   return lines;
 }
-export function proposalHtml(job, prop) {
-  const root = job.root, T = termsOf(root), B = ws.data.settings.business || {};
+function clientScope(job) {
+  const groups = job.groups || [job];
+  const areas = byRoom({ groups });
+  const locations = new Map();
+  for (const area of areas) {
+    area.parts.forEach((parts, index) => {
+      for (const room of parts) {
+        const authored = room.project?.proposal?.scopeStatements;
+        const words = Array.isArray(authored) && authored.length ? authored : workWords(groups[index], room, !!job.groups);
+        for (const word of words) {
+          const line = String(word).trim();
+          if (!line) continue;
+          if (!locations.has(line)) locations.set(line, new Set());
+          locations.get(line).add(area.key);
+        }
+      }
+    });
+  }
+  const paragraphs = new Map();
+  for (const [line, keys] of locations) {
+    const key = JSON.stringify([...keys]);
+    if (!paragraphs.has(key)) paragraphs.set(key, { names: areas.filter(a => keys.has(a.key)).map(a => a.name), lines: [] });
+    paragraphs.get(key).lines.push(/[.!?]$/.test(line) ? line : line + '.');
+  }
+  const list = new Intl.ListFormat('en-US', { type: 'conjunction' });
+  return [...paragraphs.values()].map(p => `<section class="pp-area"><h3>${esc(list.format(p.names))}</h3><p>${esc(p.lines.join(' '))}</p></section>`).join('');
+}
+
+function clientDocument(job, prop, proposal) {
+  const root = job.root, terms = termsOf(root), business = ws.data.settings.business || {};
   const start = job.origin || root.startDate || ws.data.settings.programStart || '';
-  const days = job.schedule.days, price = Math.round(job.price.likely * 100) / 100;
-  const rooms = (job.rooms || []).filter(r => Math.round(r.price.likely) > 0);
-  const work = job.groups ? byRoom(job).map(r => {
-    const parts = r.parts.flat();
-    const scope = r.parts.map((parts,i) => parts.length
-      ? `<p>${job.groups.length > 1 ? '<b>' + esc(job.groups[i].root.name) + '</b> · ' : ''}${esc(parts.flatMap(p => workWords(job.groups[i],p,true)).join(', '))}</p>` : '').join('');
-    return `<tr><td><b>${esc(r.name)}</b><div class="pp-sm">${scope}</div></td><td class="r">${cents(jobAmounts(parts).price.likely)}</td></tr>`;
-  }).join('') : rooms.map(r => `<tr><td><b>${esc(r.name)}</b><div class="pp-sm">${esc(workWords(job, r).join('; '))}</div></td><td class="r">${fmtMoney(Math.round(r.price.likely))}</td></tr>`).join('')
-    + (Math.round(job.other.price.likely) > 0 ? `<tr><td><b>General</b><div class="pp-sm">${esc(job.other.items.filter(i => (i.likely || i.high || 0) > 0).map(i => i.name).join('; '))}</div></td><td class="r">${fmtMoney(Math.round(job.other.price.likely))}</td></tr>` : '');
-  const deposit = Math.round(price * T.deposit * 100) / 100;
-  const amount = job.groups ? cents : fmtMoney;
+  const days = job.schedule.days;
+  const total = Math.round(job.price.likely * 100) / 100;
+  const deposit = Math.round(total * terms.deposit * 100) / 100;
+  const line = (label, value, cls = '') => `<tr class="${cls}"><td>${esc(label)}</td><td class="r">${cents(value)}</td></tr>`;
+  const charges = [['Other work',job.itemCost.likely], ['Contingency',job.contingency.likely], ['Overhead and profit',job.markup.likely]];
+  const title = proposal ? 'Proposal' : 'Estimate summary';
+  const name = job.groups?.length > 1 ? prop?.name : root.name;
   const html = `<div class="pp"><section class="pp-page">
-    <header class="pp-head"><div><b>${esc(B.name || 'Your business name')}</b>${[B.address, B.phone, B.email, B.license ? 'License ' + B.license : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div>
-      <div class="pp-r"><span class="pp-kind">Proposal</span><b>${esc(root.name || 'Project')}</b><span>${esc(prop ? prop.name || '' : '')}</span><span>${esc(fmtDate(isoToday()))}</span></div></header>
-    <p class="pp-lede">${T.client ? 'For ' + esc(T.client) + '. ' : ''}We propose to complete the work below for <b>${amount(price)}</b>.${days ? ` The schedule allows ${plural(days, 'working day')}${start ? `, from ${esc(fmtDate(workday(start, 0)))} through ${esc(fmtDate(workday(start, days - 1)))}` : ''}.` : ''}</p>
-    ${job.groups?.length > 1 ? `<p class="pp-sm">Selected projects: ${job.groups.map(j => esc(j.root.name)).join(', ')}</p>` : ''}
-    <h2>The work</h2><table class="pp-t"><tbody>${work || '<tr><td>Nothing in the scope yet.</td><td></td></tr>'}<tr class="tot"><td>Total</td><td class="r">${amount(price)}</td></tr></tbody></table>
-    <h2>Payments</h2><table class="pp-t"><tbody><tr><td>On signing (${Math.round(T.deposit * 100)}%)</td><td class="r">${amount(deposit)}</td></tr><tr><td>On completion</td><td class="r">${amount(price - deposit)}</td></tr></tbody></table>
-    <h2>Included</h2><p>${esc(T.included)}</p><h2>Not included</h2><p>${esc(T.excluded)}</p>
-    <p class="pp-sm">We will check lengths on site before ordering. We will agree with you in writing on the scope and price of any change before starting that work. This proposal is valid for ${plural(T.validDays, 'day')}.</p>
-    <div class="pp-sign"><div><span></span>Client signature</div><div><span></span>Date</div><div><span></span>${esc(B.name || 'Contractor')}</div><div><span></span>Date</div></div>
+    <header class="pp-head"><div><b>${esc(business.name || '')}</b>${[business.address,business.phone,business.email,business.license && 'License ' + business.license].filter(Boolean).map(x => '<span>' + esc(x) + '</span>').join('')}</div><div class="pp-r"><span class="pp-kind">${title}</span><b>${esc(name || 'Project')}</b>${name !== prop?.name ? '<span>' + esc(prop?.name || '') + '</span>' : ''}<span>${esc(fmtDate(isoToday()))}</span></div></header>
+    ${terms.client ? '<p>Prepared for ' + esc(terms.client) + '</p>' : ''}
+    ${days ? `<p>${plural(days, 'working day')}${start ? ', ' + esc(fmtDate(workday(start,0))) + ' through ' + esc(fmtDate(workday(start,days-1))) : ''}.</p>` : ''}
+    <h2>Scope of work</h2>${terms.included && terms.included !== 'The work listed above.' ? '<p>' + esc(terms.included) + '</p>' : ''}
+    ${clientScope(job) || '<p>No work listed.</p>'}
+    <h2>Exclusions</h2><p>${esc(terms.excluded)}</p>
+    <h2>Project price</h2><table class="pp-t"><tbody>
+    ${line('Materials before supplies', job.materials - job.consumables)}
+    ${line('Materials and supplies combined', job.materials)}
+    ${line('Labor before discount', job.labor.likely)}
+    ${job.discount.likely ? line('Labor discount', Math.round(-job.discount.likely * 100) / 100) : ''}
+    ${charges.filter(([,v]) => v).map(([label,v]) => line(label,v)).join('')}
+    ${line(job.tax ? 'Project total (includes ' + cents(job.tax) + ' tax)' : 'Project total',total,'tot')}
+    </tbody></table>
+    <h2>Payment schedule</h2><table class="pp-t"><tbody>${line('On signing (' + pctOf(terms.deposit) + ')',deposit)}${line('On completion',total - deposit)}</tbody></table>
+    ${proposal ? `<p class="pp-sm">We will check lengths on site before ordering. We will agree with you in writing on the scope and price of any change before starting that work. This proposal is valid for ${plural(terms.validDays,'day')}.</p><div class="pp-sign"><div><span></span>Client signature</div><div><span></span>Date</div><div><span></span>${esc(business.name || 'Contractor')}</div><div><span></span>Date</div></div>` : ''}
   </section></div>`;
   return { html, css: '' };
 }
 
+export function proposalHtml(job, prop) { return clientDocument(job, prop, true); }
+export function summaryHtml(job, prop) { return clientDocument(job, prop, false); }
 // ---------- the summary ----------
 // The estimate in its simplest form: the figures are ESTIMATE's, to the cent, so the page and the
 // paper agree. Hours are a tenth of an hour each room, and labor is those hours times the rate.
 const displayHours = n => n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 const cents = v => (v < -0.005 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pctOf = v => +(v * 100).toFixed(3) + '%';
-export function summaryHtml(job, prop, { print = false } = {}) {
+export function detailHtml(job, prop, { print = false } = {}) {
   const root = job.root, s = job.settings, B = ws.data.settings.business || {};
   const standalone = !job.groups;
   const groups = job.groups || [job];
