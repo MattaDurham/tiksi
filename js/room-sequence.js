@@ -83,7 +83,7 @@ function run(order, cal, hours, waits, stageBoth, batchLast) {
     r.opened = true;
     const es = now;
     now += step.hours / hours;
-    if (r.index === 1) r.start = es;
+    if (r.start == null && !(r.bench && step.phase === 5)) r.start = es;
     const gates = [...(r.gates || [])];
     if (segments.length) gates.push([segments.length - 1, 0]);
     const index = segments.length;
@@ -97,7 +97,7 @@ function run(order, cal, hours, waits, stageBoth, batchLast) {
     if (next?.phase === 8 && r.lastFinish != null) r.gates.push([r.lastFinish, waits.touchDry]);
     if (next?.phase === 6 && r.lastFirst != null) r.gates.push([r.lastFirst, waits[5]]);
     r.ready = Math.max(...r.gates.map(([from, lag]) => cal.after(segments[from].ef, lag)));
-    if (!next) exposure += now - r.start;
+    if (!next) exposure += (cal.clock(now, true) - cal.clock(r.start ?? es, false)) / HOUR;
   }
   return { end: now, exposure, segments };
 }
@@ -131,7 +131,7 @@ export function roomSequence(plans, start, options) {
   if (!rooms.length) return null;
   const cal = calendar(start, hours);
   const waits = { 3: options.fillDryHours, 4: options.primerDryHours, 5: options.recoatHours, touchDry: options.touchDryHours };
-  let best;
+  let candidates = [];
   function tryOrder(order, remaining) {
     if (remaining.length && rooms.length <= 6) {
       for (const room of remaining) tryOrder([...order, room], remaining.filter(r => r !== room));
@@ -139,12 +139,19 @@ export function roomSequence(plans, start, options) {
     }
     for (const stageBoth of [0, 1, 2]) for (const batchLast of [0, 1, 2]) {
       const result = run([...order, ...remaining], cal, hours, waits, stageBoth, options.benchCoat ? batchLast : 0);
-      if (!best || result.end < best.end - EPS || Math.abs(result.end - best.end) < EPS && result.exposure < best.exposure) best = result;
+      if (candidates.some(x => x.end <= result.end + EPS && x.exposure <= result.exposure + EPS)) continue;
+      candidates = candidates.filter(x => x.end < result.end - EPS || x.exposure < result.exposure - EPS);
+      candidates.push(result);
     }
   }
   tryOrder([], rooms);
   const grouped = plans.map(p => ({ ...p, offset: 0, finish: 0, end: 0, items: [], sched: {} }));
   const timeline = [];
+  // Within half an hour of the fastest finish on the same weekday, prefer
+  // fewer clock hours with rooms protected, including overnight and weekend time.
+  const fastest = Math.min(...candidates.map(x => x.end));
+  const cutoff = Math.min(Math.ceil(fastest - EPS), fastest + .5 / hours);
+  const best = candidates.filter(x => x.end <= cutoff + EPS).sort((a,b) => a.exposure - b.exposure || a.end - b.end)[0];
   markCritical(best.segments, cal);
   const batches = [];
   for (const seg of best.segments) {
