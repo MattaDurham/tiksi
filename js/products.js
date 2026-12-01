@@ -533,7 +533,7 @@ async function refreshPrice(p) {
     query: `Current price of the ${[p.brand, p.model].filter(Boolean).join(' ') || p.name} (${p.name}).${known ? ' Check this page first: ' + known : ''} Report only this exact model.`.slice(0, 2000),
     mode: 'focused',
     context: { name: [p.name, p.brand, p.model].filter(Boolean).join(' ').slice(0, 1000), category: String(p.category || '').slice(0, 1000) },
-    constraints: { specifications: (p.model ? 'Exact model ' + p.model + '. ' : '') + 'Price in USD with its unit (' + (p.unit || 'ea') + ').' },
+    constraints: { region: activeProperty()?.purchasingRegion || '', specifications: (p.model ? 'Exact model ' + p.model + '. ' : '') + 'Price in USD with its unit (' + (p.unit || 'ea') + ').' },
   };
   const id = p.id, startedAt = new Date().toISOString();
   p.priceCheck = { status: 'running', startedAt };

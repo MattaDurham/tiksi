@@ -5,6 +5,7 @@
 // Selected means pr.selected is set: a project without the flag is parked, as ALL PROJECTS shows
 // it. Subprojects are projects of their own (with a parentId) and count when selected.
 
+import { roomSequence } from './room-sequence.js';
 import { projectTotals, projectWork, itemPriced } from './store.js';
 
 // The projects of a property as ESTIMATE and SCHEDULE list them: the property's own, and any
@@ -80,6 +81,11 @@ export function programSchedule(projects, start) {
     const lag = p.startDate && start ? workdaysBetween(start, p.startDate) : 0;
     return { p, items, offset: Math.max(0, lag), sched, end, cyclic };
   }).filter(Boolean);
+  const settings = plans[0]?.p.job?.roomSequence;
+  if (settings && plans.every(x => JSON.stringify(x.p.job?.roomSequence) === JSON.stringify(settings) && !x.p.after && !x.offset)) {
+    const sequence = roomSequence(plans, start, settings);
+    if (sequence) return { ...sequence, days: wholeDays(sequence.end), lastDay: lastWorkDay(start, sequence.end) };
+  }
   // A job set to follow another starts when that one ends (in list order; a loop is ignored).
   const done = new Map();
   const finish = (x, seen = new Set()) => {

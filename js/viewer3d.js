@@ -20,6 +20,7 @@ import { setModelXray } from './model-xray.js';
 import { lightingSettings, normalizeLighting, lampLevel, kelvinToRgb, matchingPreset, applyPreset, LIGHTING_PRESETS, PRESET_LABELS, LIGHTING_RANGES } from './lighting.js';
 import { classifyFixture, groupFixtures, polygonArea, roomLumens, candela, fixtureSummary, FIXTURE_LABELS, DOWNLIGHT_HALF_ANGLE } from './fixture-lights.js';
 import * as THREE from 'three';
+import { elementReference, productReference } from './product-reference.js';
 import { componentCardHtml, modelPanelHtml, bindModelPanel, partComponentName } from './model-panel.js';
 import { beginGeometryEdit, restoreGeometryEdit, revertGeometryEdit, endGeometryHold } from './edit-history.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -6200,9 +6201,12 @@ function modelPanelCtx(s, obj) {
 function renderObjectPanel(o) {
   const s = prop.scans.find(x => x.id === selection.id), w = scanObjs[s.id], tree = modelObjectTree(w);
   const things = picked;
+  let owner = o;
+  while (owner && owner.kind !== 'component') owner = owner.parent;
+  const linked = ws.data.products.find(p => p.id === s.partProducts?.[o.key]);
   const ctx = {
     ...thingsCtx(things), scan: s, tree, object: o, offset: objectOffset(s, o),
-    productHtml: o.kind === 'component' ? componentCardHtml(modelPanelCtx(s, w), componentKeyOf(o.nodes[0])) : '',
+    productHtml: linked || !owner ? productReference(linked) : componentCardHtml(modelPanelCtx(s, w), componentKeyOf(owner.nodes[0])),
     selectObjects: objects => pickObjects(s.id, objects), selectModel: () => setSelection({ kind: 'scan', id: s.id }),
     moveTo: offset => moveObjectTo(s, w, o, offset),
   };
@@ -6277,6 +6281,7 @@ function renderFacePanel() {
   const walls = one ? [...new Set(one.parts.map(p => p.wallId))] : [];
   const roomIds = [...new Set(faces.map(f => f.roomId).filter(Boolean))];
   inspEl.innerHTML = `<h3>${one ? 'WALL FACE' : faces.length + ' WALL FACES'}</h3>
+    ${one ? elementReference(null, materialById(finish)) : ''}
     ${one ? `<div class="op-name">${escapeHtml(one.label)}</div>${prop.levels.length > 1 ? line('Level', levelName(one.levelId)) : ''}${line('Height', fmtLen(one.height))}`
       : (() => {
         // Faces under 3" (a wall end showing past a wall that butts into it) are real surface
@@ -6536,6 +6541,7 @@ function renderInspectorBody() {
       return `<div class="stat-line" data-wall-side-takeoff="${side}" title="Exposed length and net area after openings"><span>${escapeHtml(name)}</span><b>${fmtLen(length)} &middot; ${fmtArea(net)}</b></div>`;
     }).join('');
     inspEl.innerHTML = `<h3>WALL</h3>
+    ${elementReference(w)}
       <div class="stat-line"><span>Level</span><b>${escapeHtml(lvl.name)}</b></div>
       ${takeoff}
       <div class="stat-line"><span>Layout axis length</span><b>${fmtLen(L)}</b></div>
@@ -6574,6 +6580,7 @@ function renderInspectorBody() {
     const ow = prop.walls.find(w => w.id === o.wallId), osides = ow ? wallSides(ow, roomsOn(prop, levelOfWall(prop, ow).id)) : {};
     const interior = !!(osides.pos && osides.neg), hung = o.type === 'door' && doorLeaves(o, o.width, interior) > 0;
     inspEl.innerHTML = `<h3>${o.type === 'window' ? 'WINDOW' : (hung ? 'DOOR' : plainOpening(o) ? 'PLAIN OPENING' : 'CASED OPENING')}</h3>
+    ${elementReference(o)}
       <div class="stat-line"><span>Wall opening width</span><b>${escapeHtml(fmtLen(o.width))}</b></div>
       <div class="stat-line"><span>Height</span><b>${escapeHtml(fmtLen(o.height))}</b></div>
       ${o.type === 'window' ? `<div class="stat-line"><span>Sill height</span><b>${escapeHtml(fmtLen(o.sill || 0))}</b></div>` : ''}
@@ -6595,6 +6602,7 @@ function renderInspectorBody() {
     const r = prop.rooms.find(r => r.id === selection.id);
     if (!r) { selection = null; tagPicks = []; picked = []; return renderInspectorBody(); }
     inspEl.innerHTML = `<h3>ROOM / FLOOR</h3>
+    ${elementReference(r, materialById(r.material))}
       <div class="field"><label>Name</label><input type="text" data-name value="${escapeHtml(r.name || '')}"></div>
       <div class="stat-line"><span>Level</span><b>${escapeHtml(levelOfRoom(prop, r).name)}</b></div>
       <div class="stat-line"><span>Area</span><b>${fmtArea(polyArea(r.pts))}</b></div>

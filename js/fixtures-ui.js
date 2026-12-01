@@ -2,6 +2,7 @@
 // the proposals one by one, add one by hand, and edit a selected one in the inspector. Every
 // change goes through the shared geometry history, so Undo and Redo cover fixtures too.
 
+import { elementReference } from './product-reference.js';
 import { uid, touch, fmtLen, parseLen, escapeHtml, getFile, levelById, levelHeight, wallsOn } from './store.js';
 import { beginGeometryEdit } from './edit-history.js';
 import { FIXTURE_KINDS, fixtureLabel, fixtureShape, fixtureTemplate, normaliseFixture, runLength, roomOfFixture } from './fixtures.js';
@@ -171,6 +172,7 @@ export function fixtureInspectorHtml(prop, f) {
     : f.kind === 'wall-run' ? `<div class="field"><label>Cabinets</label>${materialSelectHtml('', f.bodyMaterial, 'data-fx-mat="bodyMaterial"')}</div>`
       : `<div class="field"><label>Finish</label>${materialSelectHtml('', f.material, 'data-fx-mat="material"')}</div>`;
   return `<h3>${escapeHtml(k.label.toUpperCase())}</h3>
+    ${elementReference(f)}
     <div class="field"><label>Name</label><input type="text" data-fx-name value="${escapeHtml(f.name || '')}" placeholder="${escapeHtml(fixtureLabel(Object.assign({}, f, { name: '' })))}"></div>
     <div class="stat-line"><span>Level</span><b>${escapeHtml((levelById(prop, f.level) || {}).name || '')}</b></div>
     ${room ? `<div class="stat-line"><span>Room</span><b>${escapeHtml(room.name || '')}</b></div>` : ''}

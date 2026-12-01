@@ -61,6 +61,7 @@ function restore() {
     jobContext = cleanContext(rec.jobContext);
     jobItemIds = array(rec.jobItemIds).filter(x => typeof x === 'string');
     for (const key of Object.keys(draft)) if (key !== 'itemIds') draft[key] = text(rec.draft?.[key]);
+    if (!draft.region) draft.region = activeProperty()?.purchasingRegion || '';
     draft.itemIds = array(rec.draft?.itemIds).filter(x => typeof x === 'string');
     if (text(rec.jobId)) job = { id: rec.jobId, status: 'running', agents: [], products: [] };
   } catch { /* A corrupt UI draft never affects the workspace. */ }

@@ -68,7 +68,7 @@ export function onePagerFacts(prop, data) {
   const photos = (prop.photos || []).filter(ph => ph && ph.kind === 'photo' && ph.source !== 'rendering' && ph.source !== 'polycam-keyframe');
   const renderings = (prop.photos || []).filter(ph => ph && ph.kind === 'photo' && ph.source === 'rendering');
   const scopeItems = own.reduce((n, pr) => n + (pr.items || []).length, 0);
-  const start = ISO_DATE_RE.test(str(d.settings && d.settings.programStart)) ? d.settings.programStart : '';
+  const start = ISO_DATE_RE.test(str(prop.programStart)) ? prop.programStart : ISO_DATE_RE.test(str(d.settings && d.settings.programStart)) ? d.settings.programStart : '';
   // SCHEDULE lays the program out from its start (today when none is set) in working days.
   // lastDay is the last working day with work on it, the date SCHEDULE shows as its last day.
   const { days, lastDay } = programSchedule(own, start || isoToday());
