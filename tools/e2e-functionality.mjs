@@ -70,16 +70,17 @@ async function navigateToView(page, view) {
   // for a full navigation after the click stalled the Linux CI browser check.
   // The phone layout hides the rail; its pages are in the side panel.
   if (await page.evaluate(() => document.documentElement.classList.contains('fd-model'))) await viewerSettled(page);
+  const destination = view === 'documents' ? '#/documents?job' : '#/' + view;
   if (await page.evaluate(() => document.documentElement.classList.contains('phone'))) {
     await page.locator('.fd-menu').click();
-    await page.locator(`.fd-panel a[href="#/${view}"]`).click({ noWaitAfter: true });
+    await page.locator(`.fd-panel a[href="${destination}"]`).click({ noWaitAfter: true });
   } else await page.locator(`#rail a[data-view="${view}"]`).click({ noWaitAfter: true });
-  await page.waitForFunction(({ view, marker }) => {
+  await page.waitForFunction(({ view, marker, destination }) => {
     const root = document.querySelector('#view');
     const link = document.querySelector(`#rail a[data-view="${view}"]`);
-    return location.hash === '#/' + view && link?.classList.contains('active') &&
+    return location.hash === destination && link?.classList.contains('active') &&
       !!root?.firstElementChild && !!root.querySelector(marker);
-  }, { view, marker: viewMarkers[view] });
+  }, { view, marker: viewMarkers[view], destination });
   // Allow layout to settle for the actual viewport measurements below.
   await page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))));

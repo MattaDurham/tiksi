@@ -83,7 +83,7 @@ and a fabrication package require different evidence.
 5. **Reconcile the room and its products.** Use matched photo/scan views and
    sections to check location, elevations, dimensions, collisions and omissions.
    Keep measured, observed, inferred and unknown geometry distinct from installed
-   product identity or proposed substitutions. Record source references on the
+   product identity or proposed substitutions. Save a product-specific web link and a reference photo when available. Keep a proposed match visibly labeled. Preserve the measured or drawn item when no credible match is available. Search existing identities across markets. For purchasing, start at the owner’s delivery area and expand the search across retailers and trade suppliers, recording package size, price date, availability and delivery terms when verified. Record source references on the
    model where supported and in the ledger otherwise. Inspect full-resolution
    crops for labels. Record what each label actually establishes about brand,
    model and suffix. Attach the matching spec, installation drawing or manual

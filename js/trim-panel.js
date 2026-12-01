@@ -7,7 +7,8 @@
 // The whole catalog is PRODUCTS > TRIM CATALOG; its cards drop onto a dropdown or this panel.
 // HTML builders and a binder; the viewer passes a context of callbacks (viewer3d.js).
 
-import { escapeHtml, fmtLen, parseLen, fmtMoney } from './store.js';
+import { productPhoto } from './product-reference.js';
+import { ws, escapeHtml, fmtLen, parseLen, fmtMoney } from './store.js';
 import { materialSelectHtml } from './materials.js';
 import { TRIM_STYLES, trimStyle, trimProduct, trimLabel, isField, catalogInOrder } from './trims.js';
 import { CROWN_PRESETS, WAINSCOT_PRESETS, FRAME_PRESETS } from './trim-presets.js';
@@ -37,10 +38,12 @@ export function sizeLabel(p) {
 
 export function productCardHtml(p, opts = {}) {
   if (!p) return '<div class="empty">No catalog entry.</div>';
+  const record = (ws.data?.products || []).find(r => r.trimStock?.startsWith(p.id + '@') && r.imageUrl);
   const price = p.price ? `${fmtMoney(p.price)}${p.priceUnit ? ' / ' + escapeHtml(p.priceUnit) : ''}` : '';
   return `<div class="tp-product">
     ${trimCutaway(p)}
     <div class="tp-product-text">
+      ${productPhoto(record || p)}
       <b>${escapeHtml(p.brand)} ${escapeHtml(p.model || '')}</b>
       <span>${escapeHtml(p.title)}</span>
       <span class="tp-meta">${escapeHtml(sizeLabel(p))} &middot; ${escapeHtml(p.material || '')}${price ? ' &middot; ' + price : ''}</span>
@@ -195,6 +198,7 @@ export function trimPanelHtml(ctx) {
   const crownOnly = kinds.size === 1 && kinds.has('crown');
   let html = `<h3>${one ? 'WALL TRIM' : list.length + ' TRIM SECTIONS'}</h3>
     ${one ? `<div class="stat-line"><span>${escapeHtml(trimLabel(one))}</span><b></b></div><div class="stat-line"><span>Face</span><b>${escapeHtml(ctx.faceName(one))}</b></div>` : `<div class="stat-line"><span>${escapeHtml(style ? style.label : 'Several styles')}</span><b>${list.length} selected</b></div>`}
+    ${p ? productCardHtml(p, { evidence: true }) : ''}
     ${finalHtml(ctx, list.length)}
     ${scopeHtml(ctx)}
     ${ctx.scope !== 'selected' && ctx.poolCount > list.length ? `<button class="btn" data-select-reach title="Select every section in this reach, of any kind of trim.">SELECT THE ${escapeHtml(ctx.scopes.find(x => x.id === ctx.scope).label)}'S TRIM (${ctx.poolCount})</button>` : ''}
@@ -202,8 +206,7 @@ export function trimPanelHtml(ctx) {
     <button class="btn${ctx.editing ? ' primary' : ''}" data-tp-edit title="E. Drag in the view: a rail or the inside of a box moves that height; a box's side resizes every box; the space between boxes is the gap; the space round them the margins.">${ctx.editing ? 'DONE EDITING (E)' : 'EDIT BY DRAGGING (E)'}</button>
     ${ctx.editing ? '<div class="empty" style="margin:6px 0">Drag a rail, or the inside of a box, up or down to move that height line. Drag a box\'s side to make every box narrower or wider: each wall takes as many as fit. Drag the space between two boxes to change the gap, and the space round the boxes to change the margins (Shift keeps gap and margins equal; Alt on a gap moves that one divider). The outline shows every section the drag will change. Right-click a section for more.</div>' : ''}
     ${one && ctx.boardChanges ? boardChangesHtml(ctx.boardChanges(one)) : ''}
-    ${mouldingsHtml(ctx)}
-    ${p ? productCardHtml(p, { evidence: true }) : ''}`;
+    ${mouldingsHtml(ctx)}`;
   if (!crownOnly) {
     const yVal = same(list, t => t.y);
     html += `<div class="field-row">${lenField(fields ? 'Bottom edge' : 'Height to bottom', 'y', yVal)}${fields ? lenField('Field height', 'h', same(list, t => t.h)) : ''}</div>`;
@@ -325,7 +328,10 @@ export function boardPanelHtml(ctx) {
   const c = ctx.changes;
   const what = [c.moved && c.moved + ' moved', c.hidden && c.hidden + ' deleted', c.added && c.added + ' added'].filter(Boolean).join(', ');
   const run = part.kind === 'run';
+  const role = part.dir === 'v' ? 'stile' : across > (p?.W || 0) + 1e-4 ? 'topRail' : 'bottomRail';
+  const board = part.kind === 'board' && p?.parts ? catalogItem(p.parts[role]) : p;
   return `<h3>TRIM BOARD</h3>
+    ${board ? productCardHtml(board) : ''}
     <div class="stat-line"><span>${escapeHtml(ctx.name)}${ctx.place ? ` ${ctx.place.n} of ${ctx.place.of}` : ''}</span><b>${escapeHtml(style ? style.label : '')}</b></div>
     <div class="stat-line"><span>Face</span><b>${escapeHtml(ctx.faceName)}</b></div>
     <div class="stat-line"><span>Size</span><b>${escapeHtml(size)}</b></div>

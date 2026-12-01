@@ -396,7 +396,7 @@ export function projectSlice(propId, data) {
   const property = photos.length === (p.photos || []).length ? p : Object.assign({}, p, { photos });
   return {
     version: d.version,
-    settings: { units: d.settings.units, inchPrecision: d.settings.inchPrecision, mmPrecision: d.settings.mmPrecision, budgetCap: d.settings.budgetCap, programStart: d.settings.programStart, activePropertyId: propId },
+    settings: { units: d.settings.units, inchPrecision: d.settings.inchPrecision, mmPrecision: d.settings.mmPrecision, budgetCap: d.settings.budgetCap, programStart: p.programStart || d.settings.programStart, activePropertyId: propId },
     properties: [property], materials, products, projects,
   };
 }

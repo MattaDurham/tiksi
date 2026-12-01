@@ -103,7 +103,7 @@ let fitting = false;
 // ---------- the chart ----------
 // lines: [{ key, kind: 'job'|'trim'|'item', label, crew, days, es, ef, slack, critical, after (html), move (html), detail }]
 // with es/ef in working days from `origin`.
-function table(lines, origin, span) {
+function table(lines, origin, span, shiftHours = 6) {
   const today = workdaysBetween(origin, isoToday());
   const avail = Math.max(320, (el.clientWidth || 1200) - 220 - 64 - 640);
   const dayW = userW || fitW || Math.max(9, Math.min(56, Math.floor(avail / (Math.max(span, 5) + 1))));
@@ -113,7 +113,7 @@ function table(lines, origin, span) {
   let axis = '', grid = '';
   for (let n = 0; n < cols; n++) {
     const iso = workday(origin, n), dt = new Date(iso + 'T00:00'), mon = dt.getDay() === 1 || n === 0;
-    if (days) axis += `<span class="sc-wk ${mon ? '' : 'day'}" style="left:${n * dayW}px">${esc(dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase())}<small>${dt.toLocaleDateString('en-US', { weekday: 'short' })}${hours ? ' · 6 hrs' : ''}</small></span>`;
+    if (days) axis += `<span class="sc-wk ${mon ? '' : 'day'}" style="left:${n * dayW}px">${esc(dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase())}<small>${dt.toLocaleDateString('en-US', { weekday: 'short' })}${hours ? ' · ' + shiftHours + ' hrs' : ''}</small></span>`;
     else if (mon) axis += `<span class="sc-wk" style="left:${n * dayW}px">${esc(dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase())}<small>${dt.toLocaleDateString('en-US', { weekday: 'short' })}</small></span>`;
     grid += `<span class="sc-col ${mon ? 'wk' : ''}" style="left:${n * dayW}px"></span>`;
   }
@@ -134,7 +134,7 @@ function table(lines, origin, span) {
       <td class="dim lk" data-num="dates">${date(Math.floor(l.es + 1e-9))}</td><td class="dim lk" data-num="dates">${date(Math.max(Math.floor(l.es + 1e-9), Math.ceil(l.ef - 1e-9) - 1))}</td><td>${l.after || ''}</td><td>${l.move || ''}</td>
       <td class="bars">${grid}${todayLine}${bar}</td></tr>`;
   };
-  return `<div class="sc-grid ${hours ? 'hours' : ''}" id="gantt" data-cols="${cols}" data-dayw="${dayW}" style="--chart-w:${W}px;--hour-w:${dayW / 6}px"><table class="sc-tab"><thead><tr><th class="sticky">Work</th><th class="num">Days</th><th>Starts</th><th>Ends</th><th>After</th><th></th><th class="axis">${axis}</th></tr></thead>
+  return `<div class="sc-grid ${hours ? 'hours' : ''}" id="gantt" data-cols="${cols}" data-dayw="${dayW}" style="--chart-w:${W}px;--hour-w:${dayW / shiftHours}px"><table class="sc-tab"><thead><tr><th class="sticky">Work</th><th class="num">Days</th><th>Starts</th><th>Ends</th><th>After</th><th></th><th class="axis">${axis}</th></tr></thead>
     <tbody>${lines.map(row).join('')}</tbody></table></div>`;
 }
 
@@ -180,6 +180,17 @@ function jobLines(job, sched, origin, shift, editable) {
 }
 
 function jobView(root) {
+  const prop = activeProperty();
+  const start = prop?.programStart || ws.data.settings.programStart || isoToday();
+  if (root.job?.roomSequence) {
+    const program = programSchedule(propertyProjects(), start);
+    const rows = program.timeline?.filter(x => x.row.project.id === root.id || x.row.project.parentId === root.id);
+    if (rows?.length) {
+      const lines = crewLines(rows, start, program.hoursPerDay);
+      keep(lines, null);
+      return { html: `<header class="es-head"><h1>${esc(root.name)}</h1><p>Dates in the selected one-installer schedule</p></header>${table(lines, start, program.days, program.hoursPerDay)}`, bind: bindPick };
+    }
+  }
   const job = jobOf(root), sched = job.schedule;
   const origin = root.startDate || ws.data.settings.programStart || isoToday();
   const lines = jobLines(job, sched, origin, 0, true);
@@ -211,11 +222,27 @@ function moveRoom(job, id, dir) {
   touch(); render();
 }
 
+function crewLines(timeline, start, hours) {
+  const at = (n, end = false) => {
+    const day = Math.max(0, Math.floor(n + (end ? -1e-8 : 1e-8)));
+    const minute = Math.round((8 + (n - day) * hours) * 60);
+    return fmtDate(workday(start, day)) + ' ' + Math.floor(minute / 60) + ':' + String(minute % 60).padStart(2, '0');
+  };
+  return timeline.map(({ row, es, ef, name, job, slack, critical }) => {
+    const label = name + ' · ' + row.name;
+    return { key: row.id, kind: 'phase', label, days: +(ef-es).toFixed(3), hours: row.hours,
+      es, ef, w: ef-es, after: esc(job), slack, critical,
+      detail: label + ' · ' + at(es) + ' to ' + at(ef, true) + ' · ' + hrs(row.hours) + ' h · ' +
+        (critical ? 'Critical path' : hrs(slack * hours) + ' h of slack in this sequence') };
+  });
+}
+
 function programView(prop) {
-  const start = ws.data.settings.programStart || isoToday();
-  const { plans, days } = programSchedule(propertyProjects(), start);
+  const start = prop?.programStart || ws.data.settings.programStart || isoToday();
+  const { plans, days, timeline, hoursPerDay, lastDay } = programSchedule(propertyProjects(), start);
   const lines = [];
-  for (const x of plans) {
+  if (timeline) lines.push(...crewLines(timeline, start, hoursPerDay));
+  else for (const x of plans) {
     const job = jobOf(x.p);
     const others = propertyProjects().filter(p => !p.parentId && p.id !== x.p.id).map(p => `<option value="${esc(p.id)}" ${x.p.after === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
     lines.push({ key: 'job:' + x.p.id, kind: 'job', selection: x.p, label: x.p.name || 'Project', crew: '', days: Math.ceil(x.end - 1e-9), es: x.offset, ef: x.finish, slack: 0,
@@ -226,10 +253,11 @@ function programView(prop) {
   keep(lines, null);
   const html = `<header class="es-head"><div class="es-kicker">Schedule</div><h1>All projects</h1>
     <div class="es-acts"><label class="sc-start sc-inline"><span>Program start</span><input type="date" id="prog-start" value="${esc(start)}"></label>${fitButton()}</div></header>
-    ${plans.length ? table(lines, start, days) : `<p class="note">Nothing to schedule: check projects in the list, and give their scope items labor hours or working days in ESTIMATE.</p>`}
-    <p class="note">Working days, Monday to Friday. Projects run side by side, each from its own start date, unless one is set to start AFTER another. Open a project on the left to change the order of its rooms, what its lines wait for, or any of their numbers. Drag across the calendar to stretch it.</p>`;
+    ${timeline ? `<p>One installer · ${hoursPerDay} hours per weekday · finish ${esc(fmtDate(lastDay))}. Protect each area when installation starts. Use drying windows for ready work and keep protection through the final inspection. Select a line for its time and critical-path status.</p>` : ''}
+    ${plans.length ? table(lines, start, days, hoursPerDay) : `<p class="note">Nothing to schedule: check projects in the list, and give their scope items labor hours or working days in ESTIMATE.</p>`}
+    ${timeline ? '' : '<p class="note">Working days, Monday to Friday. Projects run side by side, each from its own start date, unless one is set to start AFTER another. Open a project on the left to change the order of its rooms, what its lines wait for, or any of their numbers. Drag across the calendar to stretch it.</p>'}`;
   return { html, bind: inner => {
-    inner.querySelector('#prog-start').onchange = e => { ws.data.settings.programStart = e.target.value; touch(); render(); };
+    inner.querySelector('#prog-start').onchange = e => { if (prop?.programStart) prop.programStart = e.target.value; else ws.data.settings.programStart = e.target.value; touch(); render(); };
     inner.querySelectorAll('[data-job-after]').forEach(s => s.onchange = () => { const p = projectById(s.dataset.jobAfter); if (!p) return; if (s.value) p.after = s.value; else delete p.after; touch(); render(); });
     bindPick(inner);
   } };

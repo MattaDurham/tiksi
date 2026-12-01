@@ -44,6 +44,7 @@ export function objectPanelHtml(ctx) {
     <div class="op-name">${escapeHtml(o.name)}</div>
     <div class="op-crumbs">in ${crumbs}</div>
     ${facts.map(([k, v]) => `<div class="stat-line"><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join('')}
+    ${ctx.productHtml || ''}
     ${tagFieldHtml(ctx, 'Tag')}
     ${hideHtml(ctx, 'this object')}
     <button class="btn" data-obj-frame>ZOOM TO IT</button>
@@ -51,7 +52,6 @@ export function objectPanelHtml(ctx) {
     ${movedNow ? `<h3>MOVED</h3>
     <p class="empty">It stands ${escapeHtml(fmtLen(x))} across, ${escapeHtml(fmtLen(y))} up and ${escapeHtml(fmtLen(z))} along from where the model file has it. Move things in SketchUp.</p>
     <button class="btn" data-obj-reset>PUT IT BACK</button>` : ''}
-    ${ctx.productHtml || ''}
     ${o.children.length ? `<h3>INSIDE IT</h3>${o.children.slice(0, 60).map(c => `<button class="btn op-child" data-obj-go="${escapeHtml(c.key)}">${escapeHtml(c.name)}</button>`).join('')}${o.children.length > 60 ? `<p class="empty">${o.children.length - 60} more in the component list.</p>` : ''}` : ''}`;
 }
 

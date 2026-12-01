@@ -129,7 +129,7 @@ export function componentIdentityStatus(p) {
     return state === 'observed' ? 'Observed identity with source' : state === 'proposed' ? 'Proposed purchasable match' : 'Identification not verified';
   }
   const status = text(p && p.status, 120);
-  const labels = { identified: 'Identified', likely: 'Likely match', 'proposed-match': 'Proposed match',
+  const labels = { 'specified-stock': 'Specified stock', identified: 'Identified', likely: 'Likely match', 'proposed-match': 'Proposed match',
     'as-scanned': 'Observed geometry; product identity unverified', 'observed-type': 'Observed type; maker and model unverified',
     unidentified: 'Unidentified' };
   return Object.hasOwn(labels, status) ? labels[status] : status || 'Identification not verified';

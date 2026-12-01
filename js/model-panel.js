@@ -7,6 +7,7 @@
 // ctx: { prop, scan, obj (the loaded wrapper or null), picks (selected part keys), models (the
 //        property's loaded models: [{ scan, root }]), reload(), rerender(), select(keys), toast }
 
+import { productReference } from './product-reference.js';
 import { ws, uid, touch, escapeHtml, fmtMoney, fmtArea, materialById, getFile } from './store.js';
 import { normalizeScenes, bringInScenes, scenesShown } from './sketchup-scenes.js';
 import { modelTakeoff, createModelEstimate, createComponentEstimate, finishAmount, amountText } from './model-takeoff.js';
@@ -101,6 +102,7 @@ function componentRow(scan, c, byKey, r, card = false) {
     const holds = Object.entries(c.contains).map(([k, n]) => n + ' × ' + (byKey.get(k)?.name || 'component'));
     return `<div class="mp-comp" data-mp-comp="${escapeHtml(c.key)}">
       <div class="mp-comp-head"><b title="${escapeHtml(c.definitionId ? 'SketchUp definition ' + c.definitionId : c.name)}">${escapeHtml(c.name)}</b><span class="mp-count">× ${c.count}</span></div>
+      ${card ? productReference(rec, activeProposal ? 'Proposed match' : componentIdentityStatus(evidence)) : ''}
       ${within.length || holds.length ? `<div class="mp-facts">${within.length ? `<span>inside ${escapeHtml(within.join(', '))}</span>` : ''}${holds.length ? `<span>each holds ${escapeHtml(holds.join(', '))}</span>` : ''}</div>` : ''}
       ${c.description ? `<div class="mp-facts"><span>${escapeHtml(c.description.slice(0, 200))}</span></div>` : ''}
       <div class="mp-facts">${rec ? `<span>${escapeHtml(productLine({ product: { productId: rec.id } }, ws.data.products) || rec.name || 'Product')}</span>${r.unitPrice ? `<span>${escapeHtml(fmtMoney(r.unitPrice))} each · ${escapeHtml(fmtMoney(r.extended))}</span>` : `<span class="faint">${escapeHtml(r.priceNote || 'no price yet')}</span>`}` : `${evidence ? `<span>${escapeHtml(identity || evidence.name || 'Recorded component evidence')}</span>` : ''}<span class="faint">no product linked</span>`}</div>

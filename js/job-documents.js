@@ -81,7 +81,7 @@ function byRoom(selected) {
   return [...rooms.values()].sort((a,b) => Number(a.key === 'general') - Number(b.key === 'general'));
 }
 function currentSelection() {
-  return selectedDocumentJobs(propertyProjects(), ws.data.settings.programStart || isoToday());
+  return selectedDocumentJobs(propertyProjects(), activeProperty()?.programStart || ws.data.settings.programStart || isoToday());
 }
 function docHtml(selection, prop, options) {
   if (docId === 'proposal') return proposalHtml(selection, prop);
