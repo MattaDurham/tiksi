@@ -327,6 +327,9 @@ test('project documents use the selected work and group each project on the same
   store.ws.data.projects.push(paintStudy);
   root.selected = false;
   den.selected = false;
+  study.proposal = { description: 'Fit the rail & return.' };
+  root.proposal = { included: 'Protect each work area.', excluded: 'One project only.' };
+  paint.proposal = { included: root.proposal.included };
   paint.after = root.id;
   store.touch();
   const selected = docs.selectedDocumentJobs(store.ws.data.projects, '2026-12-07');
@@ -337,7 +340,10 @@ test('project documents use the selected work and group each project on the same
   assert.match(html, /scope="row">Study<\/th>.*\$50\.00/);
   assert.doesNotMatch(html, /scope="row">Den<\/th>|scope="row">Study paint<\/th>/);
   const scope = docs.proposalHtml(selected, prop).html;
+  assert.match(scope, /Fit the rail &amp; return\./);
   assert.match(scope, /Prepare and paint study/);
+  assert.match(scope, /Protect each work area\./);
+  assert.doesNotMatch(scope, /One project only\./);
   assert.doesNotMatch(scope, /Measure and order|<b>Den<\/b>/);
   assert.equal(selected.schedule.days, J.jobOf(study).rooms[0].days + 3);
   for (const p of store.ws.data.projects) p.selected = false;

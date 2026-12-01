@@ -60,9 +60,13 @@ export function selectedDocumentJobs(projects, start) {
     }
   }
   const schedule = { rows, sched, days: wholeDays(Math.max(begin,...plans.map(p => p.finish)) - begin) };
+  const commonTerm = (key, fallback) => {
+    const value = groups[0].root.proposal?.[key];
+    return value && groups.every(g => g.root.proposal?.[key] === value) ? value : fallback;
+  };
   const root = groups.length === 1 ? groups[0].root : {
     name: 'Selected projects',
-    proposal: { included: 'The work listed above.', excluded: 'Work outside the scope listed above.' },
+    proposal: { included: commonTerm('included', 'The work listed above.'), excluded: commonTerm('excluded', 'Work outside the scope listed above.') },
   };
   return { groups, root, settings: groups[0].settings, origin: workday(start, begin), schedule,
     ...jobAmounts(groups) };
@@ -153,6 +157,8 @@ function paper() {
 // ---------- the proposal ----------
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 function workWords(job, room, includeUnpriced = false) {
+  const description = room.project?.parentId && room.project.proposal?.description?.trim();
+  if (description) return [description];
   const lines = [], t = job.trim && !job.trim.error ? job.trim : null;
   if (t && room.trim?.length) {
     const kinds = new Map();
@@ -184,12 +190,12 @@ export function proposalHtml(job, prop) {
   const html = `<div class="pp"><section class="pp-page">
     <header class="pp-head"><div><b>${esc(B.name || 'Your business name')}</b>${[B.address, B.phone, B.email, B.license ? 'License ' + B.license : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div>
       <div class="pp-r"><span class="pp-kind">Proposal</span><b>${esc(root.name || 'Project')}</b><span>${esc(prop ? prop.name || '' : '')}</span><span>${esc(fmtDate(isoToday()))}</span></div></header>
-    <p class="pp-lede">${T.client ? 'For ' + esc(T.client) + '. ' : ''}We propose to do the work below for <b>${amount(price)}</b>${days ? `, in ${plural(days, 'working day')}${start ? `, ${esc(fmtDate(workday(start, 0)))} to ${esc(fmtDate(workday(start, days - 1)))}` : ''}` : ''}.</p>
+    <p class="pp-lede">${T.client ? 'For ' + esc(T.client) + '. ' : ''}We propose to complete the work below for <b>${amount(price)}</b>.${days ? ` The schedule allows ${plural(days, 'working day')}${start ? `, from ${esc(fmtDate(workday(start, 0)))} through ${esc(fmtDate(workday(start, days - 1)))}` : ''}.` : ''}</p>
     ${job.groups?.length > 1 ? `<p class="pp-sm">Selected projects: ${job.groups.map(j => esc(j.root.name)).join(', ')}</p>` : ''}
     <h2>The work</h2><table class="pp-t"><tbody>${work || '<tr><td>Nothing in the scope yet.</td><td></td></tr>'}<tr class="tot"><td>Total</td><td class="r">${amount(price)}</td></tr></tbody></table>
     <h2>Payments</h2><table class="pp-t"><tbody><tr><td>On signing (${Math.round(T.deposit * 100)}%)</td><td class="r">${amount(deposit)}</td></tr><tr><td>On completion</td><td class="r">${amount(price - deposit)}</td></tr></tbody></table>
     <h2>Included</h2><p>${esc(T.included)}</p><h2>Not included</h2><p>${esc(T.excluded)}</p>
-    <p class="pp-sm">Lengths are checked on site before ordering. Any change to the work is agreed in writing, with its price, before it starts. This proposal is good for ${plural(T.validDays, 'day')}.</p>
+    <p class="pp-sm">We will check lengths on site before ordering. We will agree with you in writing on the scope and price of any change before starting that work. This proposal is valid for ${plural(T.validDays, 'day')}.</p>
     <div class="pp-sign"><div><span></span>Client signature</div><div><span></span>Date</div><div><span></span>${esc(B.name || 'Contractor')}</div><div><span></span>Date</div></div>
   </section></div>`;
   return { html, css: '' };
