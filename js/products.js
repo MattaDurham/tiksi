@@ -13,7 +13,11 @@ import { openedWords } from './open-words.js';
 
 const CATEGORIES = ['appliance', 'plumbing', 'lighting', 'flooring', 'tile', 'cabinetry', 'hardware', 'hvac', 'electrical', 'lumber', 'windows-doors', 'paint', 'other'];
 const TRIM_FILTER = 'Moldings and trim';
-const isMoulding = p => !!p.trimStock || /\b(mouldings?|moldings?|trim|baseboards?|chair rails?|casings?)\b/i.test([p.category, p.name].join(' '));
+const trimWords = /\b(mouldings?|moldings?|trim|baseboards?|chair rails?|casings?)\b/i;
+function isMoulding(p) {
+  if (p.trimStock || trimWords.test(p.category)) return true;
+  return /^(lumber|wood|other|)$/i.test(p.category || '') && trimWords.test(p.name);
+}
 const STALE_DAYS = 90;
 const TERMINAL = new Set(['completed', 'partial', 'failed', 'cancelled']);
 const STATUS_FILTERS = [
