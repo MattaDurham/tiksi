@@ -126,7 +126,7 @@ try {
   await page.mouse.up();
   list = await vps();
   check(Math.abs(list[0].x - (plan.x + 0.5)) < 0.13 && Math.abs(list[0].y - (plan.y + 0.25)) < 0.13 && (list[0].x * 8) % 1 === 0, `dragging moves the plan half an inch right and a quarter down (${plan.x} -> ${list[0].x})`);
-  const handle = page.locator(`.dc-vp-handle[data-handle="${plan.id}"]`);
+  const handle = page.locator(`.dc-vp-handle[data-handle="${plan.id}"][data-edge="se"]`);
   const hb = await boxOf(handle);
   await page.mouse.move(hb.x + 4, hb.y + 4); await page.mouse.down();
   await page.mouse.move(hb.x + 4 + inch, hb.y + 4, { steps: 5 }); await page.mouse.up();
@@ -134,6 +134,26 @@ try {
   const drawnW = await page.evaluate(id => +document.querySelector(`.dc-paper svg g[data-vp-group="${id}"] clipPath rect`).getAttribute('width'), plan.id);
   check(Math.abs(drawnW - list[0].w * 72) < 0.5, 'after a resize the sheet is redrawn at the new size');
   check(Math.abs(list[0].w - (plan.w + 1)) < 0.13, `the corner handle makes the plan an inch wider (${plan.w} -> ${list[0].w})`);
+
+  const resized = list[0];
+  await page.locator('[data-drawing-history="undo"]').click();
+  check((await vps())[0].w === plan.w, 'undo reverses a complete resize drag in one step');
+  await page.keyboard.press('Control+Shift+z');
+  check((await vps())[0].w === resized.w, 'redo restores the resized frame');
+  check(await page.locator('[data-edge]').count() === 8, 'the selected box has eight resize handles');
+  const west = await boxOf(page.locator('[data-edge="w"]'));
+  await page.mouse.move(west.x + west.width / 2, west.y + west.height / 2);
+  await page.mouse.down(); await page.mouse.move(west.x + west.width / 2 + inch / 2, west.y + west.height / 2); await page.mouse.up();
+  const narrowed = (await vps())[0];
+  check(narrowed.w < resized.w && narrowed.h === resized.h && Math.abs(narrowed.x + narrowed.w - resized.x - resized.w) < 1e-8, 'left edge moves while the right edge stays fixed');
+  await page.keyboard.press('Control+z');
+  const paper = page.locator('.dc-paper'), initialWidth = (await boxOf(paper)).width;
+  await hit.hover(); await page.keyboard.down('Shift'); await page.mouse.wheel(0, -180); await page.keyboard.up('Shift');
+  await page.waitForFunction(w => document.querySelector('.dc-paper').offsetWidth > w, initialWidth);
+  check((await vps())[0].scale === plan.scale, 'Shift-scroll zooms the paper and keeps the drawing scale');
+  await page.keyboard.down('Shift'); await page.mouse.wheel(180, 0); await page.keyboard.up('Shift');
+  await page.waitForFunction(w => Math.abs(document.querySelector('.dc-paper').offsetWidth - w) <= 1, initialWidth);
+  await page.locator('[data-zoom="0"]').click();
 
   // Double-click to adjust: scrolling steps the scale, Esc finishes.
   const hb2 = await boxOf(hit);
@@ -277,6 +297,58 @@ try {
   await page.locator('[data-set]').first().click();
   await waitImages(4);
   await page.screenshot({ path: 'test-results/documents.png' });
+  // The right half of this synthetic rendering is blue. Verify the same pixels in the issue.
+  const photoId = await page.evaluate(async () => {
+    const { activeProperty } = await import('/js/store.js');
+    const { addPhotoFromFile } = await import('/js/photos-store.js');
+    const canvas = document.createElement('canvas');
+    canvas.width = 400; canvas.height = 200;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 200, 200);
+    ctx.fillStyle = 'blue'; ctx.fillRect(200, 0, 200, 200);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    return (await addPhotoFromFile(activeProperty(), new File([blob], 'Two colors.png', { type: 'image/png' }))).id;
+  });
+  await page.locator('[data-new-set]').click();
+  await page.locator('[data-add="image"]').click();
+  await page.locator('[data-f="photoId"]').selectOption(photoId);
+  await page.locator('[data-crop]').click();
+  const cropBox = page.getByRole('dialog', { name: 'Crop image' });
+  const img = await boxOf(cropBox.locator('.dc-crop-stage img'));
+  await page.mouse.move(img.x + img.width / 2, img.y + 1);
+  await page.mouse.down(); await page.mouse.move(img.x + img.width - 1, img.y + img.height - 1); await page.mouse.up();
+  check(Math.abs(Number(await cropBox.locator('[data-inset="0"]').inputValue()) - 50) < 1, 'dragging selects a region in original image coordinates');
+  await cropBox.locator('[data-apply]').click();
+  const getCrop = () => prop('return p.docSets.at(-1).sheets[0].viewports[0].crop || null');
+  const cropped = await getCrop();
+  check(cropped[0] >= 0.49 && cropped[2] <= 0.51, 'applying saves the crop on the placed view');
+  await page.keyboard.press('Control+z');
+  check(await getCrop() === null, 'undo restores the full image');
+  await page.keyboard.press('Control+y');
+  assert.deepEqual(await getCrop(), cropped);
+  await page.locator('[data-crop]').click();
+  await cropBox.locator('[data-reset]').click(); await cropBox.locator('[data-cancel]').click();
+  assert.deepEqual(await getCrop(), cropped);
+  await page.locator('[data-crop]').click();
+  await cropBox.locator('[data-reset]').click(); await cropBox.locator('[data-apply]').click();
+  check(await getCrop() === null, 'resetting a crop restores the original');
+  await page.locator('[data-drawing-history="undo"]').click();
+  await page.locator('[data-save]').click();
+  await page.waitForFunction(() => document.querySelector('[data-status]')?.textContent.startsWith('Saved '));
+  const rgb = await page.evaluate(async () => {
+    const { activeProperty } = await import('/js/store.js');
+    const { renderPdfPage } = await import('/js/documents.js');
+    const set = activeProperty().docSets.at(-1), v = set.sheets[0].viewports[0];
+    const { canvas } = await renderPdfPage(set.revisions[0].documentId, 1, 1224);
+    // Near the left of the square centered in the frame: this would be red without the crop.
+    const x = (v.x + v.w / 2 - v.h / 3) * 72, y = (v.y + v.h / 2) * 72;
+    return [...canvas.getContext('2d').getImageData(x, y, 1, 1).data];
+  });
+  check(rgb[0] < 25 && rgb[2] > 230, 'the issued PDF shows only the selected blue region');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('tiksi.workspace.v1')).properties.some(p => p.docSets?.at(-1)?.revisions.length && p.docSets.at(-1).sheets[0].viewports[0]?.crop));
+  await page.reload();
+  await page.locator('[data-picker]').waitFor();
+  assert.deepEqual(await getCrop(), cropped, 'reopening keeps the normalized crop');
   check(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log('DOCUMENTS e2e passed');
 } finally {

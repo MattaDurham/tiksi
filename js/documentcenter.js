@@ -5,7 +5,7 @@
 // documents of the property, listed with the rest of its saved documents.
 
 import {
-  ws, touch, onChange, activeProperty, escapeHtml as esc, fmtLen, parseLen, isoToday, levelHeight, activeLevel,
+  ws, touch, onChange, onSharedArriving, activeProperty, escapeHtml as esc, fmtLen, parseLen, isoToday, levelHeight, activeLevel,
   localDrawingBaseline, commitLocalDrawingIssue, deleteFile, deleteThumb,
 } from './store.js';
 import { icon } from './icons.js';
@@ -21,6 +21,8 @@ import {
 import { renderViewport, geometrySignature, tagSignature, modelBounds3d, releaseRenderer } from './sheet-render.js';
 import { programForTag } from './program-tags.js';
 import { tagShown, UNTAGGED_LABEL, OVERRIDE_UNTAGGED } from './tags.js';
+import { beginDrawingEdit, canRestoreDrawing, restoreDrawing } from './drawing-history.js';
+import { chooseCrop, cropPicture } from './drawing-crop.js';
 import { sheetSvg } from './sheet-compose.js';
 import { modelBounds } from './geometry.js';
 import { planeOf } from './section-planes.js';
@@ -56,6 +58,32 @@ let thumbObserver, thumbCache = new Map(), thumbQueue = Promise.resolve();
 const curVp = () => curSheet()?.viewports.find(v => v.id === selectedId) || null;
 const allVps = () => (curSet()?.sheets || []).flatMap(s => s.viewports);
 
+let cancelDrag = null, zoomTimer = null;
+onSharedArriving(ids => { if (prop && ids.has(prop.id)) cancelDrag?.(); });
+const selection = () => ({ setId, sheetId, selectedId });
+function beginEdit(id = setId) {
+  const owner = prop, record = beginDrawingEdit(owner, id, selection());
+  return group => {
+    if (owner !== activeProperty()) return;
+    record(selection(), group);
+    touch();
+  };
+}
+function updateHistoryButtons() {
+  for (const button of el?.querySelectorAll('[data-drawing-history]') || []) {
+    button.disabled = exporting || !canRestoreDrawing(prop, button.dataset.drawingHistory);
+  }
+}
+function restoreEdit(direction) {
+  if (viewing || exporting || cancelDrag) return;
+  const at = restoreDrawing(prop, direction);
+  if (!at) return;
+  setId = at.setId; sheetId = at.sheetId; selectedId = at.selectedId; adjustId = '';
+  if (!curSet()) setId = prop.docSets[0]?.id || '';
+  if (!curSheet()) sheetId = curSet()?.sheets[0]?.id || '';
+  if (!curVp()) selectedId = '';
+  touch(); render();
+}
 export function mount(root) {
   el = root;
   prop = activeProperty();
@@ -67,12 +95,15 @@ export function mount(root) {
   offChange = onChange(() => {
     if (!el) return;
     clearTimeout(redrawTimer);
+    updateHistoryButtons();
     redrawTimer = setTimeout(() => { if (el) { thumbCache = new Map(); drawSheet(); renderLists(); } }, 120);
   });
   window.addEventListener('keydown', onKey);
 }
 
 export function unmount() {
+  cancelDrag?.();
+  clearTimeout(zoomTimer);
   if (offChange) offChange();
   offChange = null;
   window.removeEventListener('keydown', onKey);
@@ -108,8 +139,9 @@ function render() {
   </div>`;
   el.querySelector('[data-new-set]').onclick = () => {
     const s = newSet(prop.name ? prop.name + ' drawings' : 'Drawing set');
+    const finish = beginEdit(s.id);
     prop.docSets.push(s); setId = s.id; sheetId = s.sheets[0].id; selectedId = ''; viewing = null;
-    touch(); render();
+    finish(); render();
   };
   el.querySelector('[data-new-sheet]').onclick = () => addSheet();
   el.querySelector('[data-add-doc]').onchange = async e => {
@@ -222,7 +254,7 @@ function renderLists() {
           <button class="icon-btn" data-sheet-up="${i}" title="Move up" ${i ? '' : 'disabled'}>▲</button>
           <button class="icon-btn" data-sheet-down="${i}" title="Move down" ${i < set.sheets.length - 1 ? '' : 'disabled'}>▼</button>
         </span></div>`).join('') || '<p class="dc-empty">No sheets.</p>';
-    const move = (i, d) => { const a = set.sheets; [a[i], a[i + d]] = [a[i + d], a[i]]; numberViewports(set); touch(); renderLists(); drawSheet(); };
+    const move = (i, d) => { const finish = beginEdit(); const a = set.sheets; [a[i], a[i + d]] = [a[i + d], a[i]]; numberViewports(set); finish(); renderLists(); drawSheet(); };
     sheets.querySelectorAll('[data-sheet-up]').forEach(b => b.onclick = () => move(+b.dataset.sheetUp, -1));
     sheets.querySelectorAll('[data-sheet-down]').forEach(b => b.onclick = () => move(+b.dataset.sheetDown, 1));
   }
@@ -263,6 +295,13 @@ function bindPageScroll(stage) {
     ? stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 1 : stage.scrollTop <= 1;
   let lastWheel = -Infinity, turned = false, travel = 0;
   stage.addEventListener('wheel', e => {
+    if (cancelDrag) { e.preventDefault(); return; }
+    if (e.shiftKey && !e.ctrlKey && !viewing && curSheet() && !e.defaultPrevented) {
+      e.preventDefault();
+      const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stage.clientHeight : 1);
+      zoomSheet(Math.exp(-Math.max(-300, Math.min(300, delta)) * 0.002), e.clientX, e.clientY);
+      return;
+    }
     if (adjustId || e.defaultPrevented || e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
     const now = performance.now(), direction = Math.sign(e.deltaY);
     if (now - lastWheel > 180 || (travel && Math.sign(travel) !== direction)) { turned = false; travel = 0; }
@@ -298,28 +337,30 @@ function renderToolbar() {
     bar.querySelector('[data-download-doc]').onclick = downloadDoc;
     return;
   }
-  if (!set) { bar.innerHTML = '<span class="dc-hint">Start a drawing set with NEW SET, or open a saved document.</span>'; return; }
+  const historyButtons = touchDevice() ? '' : ['undo', 'redo'].map(dir =>
+    `<button class="btn small" data-drawing-history="${dir}" title="${dir === 'undo' ? 'Undo (Cmd/Ctrl+Z)' : 'Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)'}">${icon(dir, { size: 12 })}${dir.toUpperCase()}</button>`).join('');
+  const bindHistory = () => {
+    bar.querySelectorAll('[data-drawing-history]').forEach(b => b.onclick = () => restoreEdit(b.dataset.drawingHistory));
+    updateHistoryButtons();
+  };
+  if (!set) { bar.innerHTML = historyButtons + '<span class="dc-hint">Start a drawing set with NEW SET, or open a saved document.</span>'; bindHistory(); return; }
   // Laying out a sheet takes a mouse (drag, double-click, the wheel, keys): on a touch device the
   // sheets are for looking at, and PDFs are made on the Mac.
   if (touchDevice()) {
     bar.innerHTML = `<span class="dc-hint" data-touch-viewer>Arrange sheets and save PDFs on the Mac. Here you can look at the sheets and open saved documents.</span><span class="dc-sp"></span>
       <button class="btn small" data-zoom="-1" aria-label="Zoom out">−</button><button class="btn small" data-zoom="0">FIT</button><button class="btn small" data-zoom="1" aria-label="Zoom in">+</button>`;
-    bar.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => { const d = +b.dataset.zoom; zoom = d === 0 ? 0 : (zoom || fitZoom()) * (d > 0 ? 1.25 : 0.8); drawSheet(true); });
+    bindZoom(bar);
     return;
   }
   const add = Object.entries({ plan: 'PLAN', section: 'SECTION', elevation: 'ELEVATION', view3d: '3D VIEW', image: 'PHOTO OR PAGE', schedule: 'SCHEDULE', text: 'TEXT' })
     .map(([k, l]) => `<button class="btn small" data-add="${k}" title="Add a ${esc(KINDS[k].toLowerCase())} to this sheet">${l}</button>`).join('');
-  bar.innerHTML = `<span class="dc-add-label">ADD</span>${add}<span class="dc-sp"></span>
-    <button class="btn small" data-zoom="-1" title="Zoom out">−</button><button class="btn small" data-zoom="0" title="Fit the sheet">FIT</button><button class="btn small" data-zoom="1" title="Zoom in">+</button>
+  bar.innerHTML = `${historyButtons}<span class="dc-add-label">ADD</span>${add}<span class="dc-sp"></span>
+    <button class="btn small" data-zoom="-1" title="Zoom out (Shift + scroll down)">−</button><button class="btn small" data-zoom="0" title="Fit the sheet">FIT</button><button class="btn small" data-zoom="1" title="Zoom in (Shift + scroll up)">+</button>
     <button class="btn small" data-refresh title="Render every view on this sheet again">REFRESH</button>
     <button class="btn small" data-pdf title="Download a draft without recording a revision">DOWNLOAD DRAFT PDF</button>
     <button class="btn small primary" data-save title="Save this set as a PDF in the property's documents, as the next revision">SAVE PDF TO PROJECT</button>`;
   bar.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addViewport(b.dataset.add));
-  bar.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => {
-    const d = +b.dataset.zoom;
-    zoom = d === 0 ? 0 : (zoom || fitZoom()) * (d > 0 ? 1.25 : 0.8);
-    drawSheet(true);
-  });
+  bindHistory(); bindZoom(bar);
   bar.querySelector('[data-refresh]').onclick = () => { cache.clear(); images = new Map(); drawSheet(true); };
   bar.querySelector('[data-pdf]').onclick = () => working(exportPdf(false));
   bar.querySelector('[data-save]').onclick = () => working(exportPdf(true));
@@ -333,9 +374,10 @@ function setStatus(t) { status = t; const s = el?.querySelector('[data-status]')
 function addSheet() {
   const set = curSet();
   if (!set) return;
+  const finish = beginEdit();
   const sh = newSheet(nextSheetNumber(set.sheets), 'Sheet ' + (set.sheets.length + 1));
   set.sheets.push(sh); sheetId = sh.id; selectedId = ''; viewing = null;
-  touch(); render();
+  finish(); render();
 }
 
 // Plan bounds of what is drawn: the traced plan, or the models when nothing is traced.
@@ -362,6 +404,8 @@ async function addViewport(kind, extra = {}) {
   if (!sheet) return;
   const box = freeBox(kind);
   const b = ['plan', 'section', 'elevation', 'view3d'].includes(kind) ? await planBox() : null;
+  if (curSheet() !== sheet || viewing || !el) return;
+  const finish = beginEdit();
   const lvl = activeLevel(prop) || prop.levels[0];
   let v;
   if (kind === 'plan') {
@@ -401,11 +445,34 @@ async function addViewport(kind, extra = {}) {
   sheet.viewports.push(v);
   numberViewports(curSet());
   selectedId = v.id; adjustId = '';
-  touch(); drawSheet(); renderInspector(); renderLists();
+  finish(); drawSheet(); renderInspector(); renderLists();
 }
 
 // ---------- the sheet on screen ----------
 
+function bindZoom(bar) {
+  bar.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => {
+    const direction = Number(b.dataset.zoom);
+    zoomSheet(direction === 0 ? 0 : direction > 0 ? 1.25 : 0.8);
+  });
+}
+
+function zoomSheet(factor, clientX, clientY) {
+  const stage = el.querySelector('[data-stage]'), sheet = stage.querySelector('.dc-paper');
+  if (!sheet || cancelDrag) return;
+  const old = sheet.getBoundingClientRect(), frame = stage.getBoundingClientRect();
+  const x = clientX ?? frame.left + stage.clientWidth / 2;
+  const y = clientY ?? frame.top + stage.clientHeight / 2;
+  zoom = factor ? Math.min(8, Math.max(0.1, (zoom || fitZoom()) * factor)) : 0;
+  const p = paperOf(curSet()), scale = zoom || fitZoom();
+  sheet.style.width = Math.round(p.w * PT * scale) + 'px';
+  sheet.style.height = Math.round(p.h * PT * scale) + 'px';
+  const next = sheet.getBoundingClientRect();
+  stage.scrollLeft += next.left + (x - old.left) * next.width / old.width - x;
+  stage.scrollTop += next.top + (y - old.top) * next.height / old.height - y;
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(drawSheet, 100);
+}
 function fitZoom() {
   const stage = el.querySelector('[data-stage]');
   const p = paperOf(curSet());
@@ -416,7 +483,7 @@ function fitZoom() {
 // model's fingerprint (geometryKey), worked out once per redraw rather than once per view.
 function geometryKey() { const geo = geometrySignature(prop); return geo.length + ':' + hash(geo); }
 function renderKey(v, px, py, geo = geometryKey()) {
-  const base = { kind: v.kind, w: v.w, h: v.h, style: v.style, px, py };
+  const base = { kind: v.kind, w: v.w, h: v.h, style: v.style, px, py, crop: v.crop };
   if (v.kind === 'image') return JSON.stringify({ ...base, photoId: v.photoId, page: v.page });
   const params = v.kind === 'plan' ? { levelId: v.levelId, cut: v.cut, center: v.center, scale: v.scale, model: v.layers.model }
     : v.kind === 'view3d' ? { camera: v.camera, cut: v.cut } : { line: v.line, flip: v.flip, center: v.center, scale: v.scale, clip: v.clip, depth: v.depth };
@@ -436,13 +503,14 @@ function drawSheet(refit) {
   const geo = geometryKey();
   for (const v of sheet.viewports) {
     if (v.kind === 'schedule' || v.kind === 'text') continue;
-    const px = Math.min(2400, Math.round(v.w * PT * z * dpr)), py = Math.min(2400, Math.round(v.h * PT * z * dpr));
+    const density = Math.min(PT * z * dpr, 2400 / Math.max(v.w, v.h));
+    const px = Math.max(1, Math.round(v.w * density)), py = Math.max(1, Math.round(v.h * density));
     const key = renderKey(v, px, py, geo);
     const hit = cache.get(key);
     if (hit) images.set(v.id, { ...hit, key });
     else enqueue(v, key, px, py);
   }
-  const svg = sheetSvg(prop, set, sheet, images, { screen: true, selectedId, adjustId, index: set.sheets.indexOf(sheet), count: set.sheets.length,
+  const svg = sheetSvg(prop, set, sheet, images, { screen: true, zoom: z, selectedId, adjustId, index: set.sheets.indexOf(sheet), count: set.sheets.length,
     date: set.revisions.length ? set.revisions[set.revisions.length - 1].date : isoToday() });
   const keepScroll = stage.querySelector('.dc-paper') ? [stage.scrollLeft, stage.scrollTop] : null;
   stage.innerHTML = `<div class="dc-paper" style="width:${Math.round(p.w * PT * z)}px;height:${Math.round(p.h * PT * z)}px">${svg}</div>`;
@@ -484,23 +552,29 @@ async function imageHref(v, px, py, type = 'image/png', drawing) {
     const ph = (source.photos || []).find(p => p.id === v.photoId);
     if (!ph) return '';
     const buf = drawing ? drawing.bytes.get(ph.id) : await photoBytes(ph.id);
-    if (!buf) return ph.thumb || '';
+    if (!buf) {
+      if (!v.crop || !ph.thumb) return ph.thumb || '';
+      const image = new Image();
+      image.src = ph.thumb;
+      await image.decode();
+      return cropPicture(image, v.crop, px, py);
+    }
     if (ph.mime === 'application/pdf') {
       const id = drawing ? ph.id + ':' + drawing.context.materials.textureSource.hashes[ph.id] : ph.id;
-      const r = await renderPdfPage(id, v.page, Math.max(px, py), buf);
+      const longPx = Math.max(px, py);
+      const resolution = v.crop ? Math.min(4096, longPx / Math.min(v.crop[2], v.crop[3])) : longPx;
+      const r = await renderPdfPage(id, v.page, resolution, buf);
       if (drawing && v.page !== r.page) throw new Error('That page is no longer in the source document.');
-      return r.canvas.toDataURL('image/jpeg', 0.9);
+      return v.crop ? cropPicture(r.canvas, v.crop, px, py) : r.canvas.toDataURL('image/jpeg', 0.9);
     }
     const bmp = await createImageBitmap(new Blob([buf], { type: ph.mime || 'image/jpeg' }), { imageOrientation: 'from-image' });
     try {
-      const s = Math.min(1, Math.max(px / bmp.width, py / bmp.height));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
-      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.9);
+      return cropPicture(bmp, v.crop, px, py);
     } finally { if (bmp.close) bmp.close(); }
   }
-  const canvas = await renderViewport(source, v, px, py, drawing?.context);
+  const boost = v.crop ? Math.min(1 / Math.min(v.crop[2], v.crop[3]), 4096 / Math.max(px, py)) : 1;
+  const canvas = await renderViewport(source, v, px * boost, py * boost, drawing?.context);
+  if (v.crop && canvas) return cropPicture(canvas, v.crop, px, py, type);
   return canvas ? canvas.toDataURL(type, 0.92) : '';
 }
 
@@ -530,7 +604,8 @@ function bindSheet(svg) {
   };
   const snap = x => Math.round(x * 8) / 8;
   svg.addEventListener('pointerdown', e => {
-    if (e.target.closest('[data-callout]')) return;
+    if (e.button !== 0 || cancelDrag || e.target.closest('[data-callout]')) return;
+    el.querySelector('[data-stage]').focus({ preventScroll: true });
     const handle = e.target.closest('[data-handle]');
     const hit = e.target.closest('[data-vp]');
     if (!hit && !handle) {
@@ -541,27 +616,53 @@ function bindSheet(svg) {
     const v = curSheet().viewports.find(x => x.id === id);
     if (!v) return;
     if (selectedId !== id) { selectedId = id; adjustId = ''; drawSheet(); renderInspector(); }
+    let finish;
     const start = toPaper(e), orig = { x: v.x, y: v.y, w: v.w, h: v.h, center: v.center && [...v.center], camera: v.camera && JSON.parse(JSON.stringify(v.camera)) };
     const mode = handle ? 'resize' : adjustId === id ? 'adjust' : 'move';
     let moved = false;
     e.preventDefault();
     const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
       const [x, y] = toPaper(ev);
       const dx = x - start[0], dy = y - start[1];
       if (!moved && Math.hypot(dx, dy) < 0.03) return;
+      if (!moved) finish = beginEdit();
       moved = true;
       if (mode === 'move') { v.x = snap(orig.x + dx); v.y = snap(orig.y + dy); }
-      else if (mode === 'resize') { v.w = Math.max(0.5, snap(orig.w + dx)); v.h = Math.max(0.5, snap(orig.h + dy)); }
+      else if (mode === 'resize') {
+        const edge = handle.dataset.edge, size = value => Math.min(48, Math.max(0.5, snap(value)));
+        if (edge.includes('e')) v.w = size(orig.w + dx);
+        if (edge.includes('s')) v.h = size(orig.h + dy);
+        if (edge.includes('w')) { v.w = size(orig.w - dx); v.x = orig.x + orig.w - v.w; }
+        if (edge.includes('n')) { v.h = size(orig.h - dy); v.y = orig.y + orig.h - v.h; }
+      }
       else adjustDrag(v, orig, dx, dy, ev.shiftKey);
       // Moving or resizing only places the drawing on screen until the drag ends; a view being
       // adjusted shows new content, so it is redrawn, at most once a frame.
       if (mode === 'adjust') scheduleRedraw(); else placeDragged(v);
     };
-    const up = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      if (moved) { if (mode !== 'adjust') drawSheet(); touch(); renderInspector(); }
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('blur', cancel);
+      cancelDrag = null;
     };
+    const cancel = ev => {
+      if (ev?.pointerId != null && ev.pointerId !== e.pointerId) return;
+      cleanup();
+      if (!moved) return;
+      for (const [k, value] of Object.entries(orig)) if (value !== undefined) v[k] = value;
+      drawSheet(); renderInspector();
+    };
+    const up = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      cleanup();
+      if (moved) { finish(); drawSheet(); renderInspector(); }
+    };
+    cancelDrag = cancel;
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('blur', cancel);
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   });
@@ -576,13 +677,14 @@ function bindSheet(svg) {
   });
   svg.addEventListener('wheel', e => {
     const v = curVp();
-    if (!v || adjustId !== v.id) return;
+    if (!v || adjustId !== v.id || e.shiftKey || e.ctrlKey || !e.deltaY || cancelDrag) return;
+    const finish = beginEdit();
     e.preventDefault();
     if (v.kind === 'view3d') {
       const c = v.camera, f = e.deltaY > 0 ? 1.12 : 1 / 1.12;
       c.position = c.target.map((t, i) => t + (c.position[i] - t) * f);
     } else v.scale = nextScale(v.scale, e.deltaY > 0 ? 1 : -1);
-    drawSheet(); touchSoon(); renderInspector();
+    drawSheet(); finish('wheel-' + v.id); renderInspector();
   }, { passive: false });
 }
 
@@ -603,8 +705,6 @@ function placeDragged(v) {
   if (hit && hit.parentNode !== group) place(hit.parentNode, hit);
 }
 
-let touchTimer = null;
-function touchSoon() { clearTimeout(touchTimer); touchTimer = setTimeout(touch, 300); }
 
 // Dragging inside a viewport being adjusted: pan an orthographic view, orbit (or pan) a camera.
 function adjustDrag(v, orig, dx, dy, shift) {
@@ -638,9 +738,19 @@ function adjustDrag(v, orig, dx, dy, shift) {
 }
 
 function onKey(e) {
-  if (!el || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+  if (!el || e.defaultPrevented || e.altKey ||
       e.target.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog') ||
       (e.target !== document.body && !el.contains(e.target) && !e.target.closest?.('[data-view="documents"], .doc-parts [data-part="drawings"]')) || el.querySelector('#dc-picker:popover-open')) return;
+  if (!viewing && !touchDevice() && (e.ctrlKey || e.metaKey)) {
+    const key = e.key.toLowerCase();
+    if (key === 'z' || (e.ctrlKey && key === 'y')) {
+      e.preventDefault();
+      restoreEdit(e.shiftKey || key === 'y' ? 'redo' : 'undo');
+    }
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (cancelDrag) { if (e.key === 'Escape') { e.preventDefault(); cancelDrag(); } return; }
   const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
   if (step && !adjustId) { e.preventDefault(); showPage(pageIndex() + step); return; }
   if (e.key === 'Escape' && adjustId) { adjustId = ''; setStatus(''); drawSheet(); renderInspector(); }
@@ -650,10 +760,11 @@ function onKey(e) {
 function deleteViewport() {
   const sheet = curSheet(), v = curVp();
   if (!v || !confirm('Remove "' + v.title + '" from this sheet?')) return;
+  const finish = beginEdit();
   sheet.viewports = sheet.viewports.filter(x => x !== v);
   numberViewports(curSet());
   selectedId = ''; adjustId = '';
-  touch(); drawSheet(); renderInspector(); renderLists();
+  finish(); drawSheet(); renderInspector(); renderLists();
 }
 
 // ---------- inspector ----------
@@ -689,24 +800,26 @@ function renderInspector() {
     <h3 class="kicker" style="margin-top:18px">REVISIONS</h3>
     ${set.revisions.length ? `<ul class="dc-revs">${set.revisions.slice().reverse().map(r => `<li><b>${r.n}</b> ${esc(r.date)} ${esc(r.note)} ${(prop.photos || []).some(p => p.id === r.documentId) ? `<button class="link-btn" data-open-rev="${esc(r.documentId)}">open</button>` : '<span class="faint">(PDF removed)</span>'}</li>`).join('')}</ul>` : '<p class="faint">None yet. SAVE PDF TO PROJECT saves revision 1.</p>'}
     <button class="btn small" data-del-set style="margin-top:14px">DELETE SET</button>`;
-  host.querySelectorAll('[data-sheet-f]').forEach(i => i.onchange = () => { sheet[i.dataset.sheetF] = i.value.trim() || sheet[i.dataset.sheetF]; touch(); renderLists(); drawSheet(); });
-  host.querySelectorAll('[data-set-f]').forEach(i => i.onchange = () => { set[i.dataset.setF] = i.value; touch(); renderLists(); zoom = 0; drawSheet(true); });
-  host.querySelectorAll('[data-tb]').forEach(i => i.onchange = () => { set.titleBlock[i.dataset.tb] = i.value; touch(); drawSheet(); });
+  host.querySelectorAll('[data-sheet-f]').forEach(i => i.onchange = () => { const finish = beginEdit(); sheet[i.dataset.sheetF] = i.value.trim() || sheet[i.dataset.sheetF]; finish(); renderLists(); drawSheet(); });
+  host.querySelectorAll('[data-set-f]').forEach(i => i.onchange = () => { const finish = beginEdit(); set[i.dataset.setF] = i.value; finish(); renderLists(); zoom = 0; drawSheet(true); });
+  host.querySelectorAll('[data-tb]').forEach(i => i.onchange = () => { const finish = beginEdit(); set.titleBlock[i.dataset.tb] = i.value; finish(); drawSheet(); });
   host.querySelectorAll('[data-replace-mark]').forEach(b => b.onclick = () => {
     const mark = replaceDuplicateOpeningMark(prop, b.dataset.replaceMark);
     if (mark) { touch(); renderInspector(); drawSheet(); setStatus('Assigned opening mark ' + mark + '.'); }
   });
-  host.querySelector('[data-issue-note]').onchange = e => { set.issueNote = e.target.value.trim(); touch(); };
+  host.querySelector('[data-issue-note]').onchange = e => { const finish = beginEdit(); set.issueNote = e.target.value.trim(); finish(); };
   host.querySelectorAll('[data-open-rev]').forEach(b => b.onclick = () => { selectedId = ''; adjustId = ''; viewing = { kind: 'doc', id: b.dataset.openRev, page: 1 }; render(); });
   host.querySelector('[data-del-sheet]')?.addEventListener('click', () => {
     if (!confirm('Delete sheet ' + sheet.number + ' and its views?')) return;
+    const finish = beginEdit();
     set.sheets = set.sheets.filter(s => s !== sheet); numberViewports(set);
-    sheetId = set.sheets[0]?.id || ''; touch(); render();
+    sheetId = set.sheets[0]?.id || ''; finish(); render();
   });
   host.querySelector('[data-del-set]').onclick = () => {
     if (!confirm('Delete the drawing set "' + set.name + '"? Its saved PDFs will still be available in the drawing set dropdown.')) return;
+    const finish = beginEdit();
     prop.docSets = prop.docSets.filter(s => s !== set); setId = prop.docSets[0]?.id || ''; sheetId = curSet()?.sheets[0]?.id || '';
-    touch(); render();
+    finish(); render();
   };
 }
 
@@ -768,6 +881,7 @@ function vpInspector(v) {
     ${field('Title', `<input type="text" data-f="title" value="${esc(v.title)}">`)}
     <label class="dc-check"><input type="checkbox" data-bool="showTitle" ${v.showTitle ? 'checked' : ''}> Drawing label under the view</label>
     ${kind}
+    ${['image', 'view3d'].includes(v.kind) ? '<button class="btn small" data-crop>CROP IMAGE</button>' : ''}
     ${v.tags ? vpTagsHtml(v) : ''}
     <h3 class="kicker" style="margin-top:16px">ON THE SHEET <span class="faint">inches</span></h3>
     <div class="field-row4">${['x', 'y', 'w', 'h'].map(k => field(k.toUpperCase(), `<input type="number" step="0.125" data-num="${k}" value="${v[k]}">`)).join('')}</div>
@@ -785,19 +899,34 @@ function vpTagsHtml(v) {
 }
 
 function bindVpInspector(host, v) {
-  const changed = (rerenderInspector = false) => { touch(); drawSheet(); if (rerenderInspector) renderInspector(); };
+  const edit = () => {
+    const finish = beginEdit();
+    return (rerenderInspector = false, group) => { finish(group); drawSheet(); if (rerenderInspector) renderInspector(); };
+  };
+  host.querySelector('[data-crop]')?.addEventListener('click', () => {
+    const source = structuredClone(v);
+    const scale = 1000 / Math.max(v.w, v.h);
+    chooseCrop(el, v.crop, () => imageHref({ ...source, crop: undefined }, v.w * scale, v.h * scale), crop => {
+      if (curVp() !== v || !sameJson(source, v)) return;
+      const changed = edit();
+      if (crop) v.crop = crop; else delete v.crop;
+      changed(true);
+    });
+  });
   host.querySelectorAll('[data-vtag]').forEach(i => i.onchange = () => {
+    const changed = edit();
     const id = i.dataset.vtag;
     if (i.value) v.tags[id] = i.value === 'show'; else delete v.tags[id];
     changed(true);
   });
-  host.querySelector('[data-vtag-reset]')?.addEventListener('click', () => { v.tags = {}; changed(true); });
+  host.querySelector('[data-vtag-reset]')?.addEventListener('click', () => { const changed = edit(); v.tags = {}; changed(true); });
   // A MODEL saved view: its camera, and its tags as this view's own (as a LayOut viewport takes a scene).
   host.querySelector('[data-saved-view]')?.addEventListener('change', e => {
     const sv = (prop.savedViews || []).find(x => x.id === e.target.value);
     if (!sv) return;
     // A parallel view stays parallel, and its section cut stays cut (a standard plan or
     // cut-open elevation, standard-views.js, comes onto the sheet as MODEL shows it).
+    const changed = edit();
     v.camera = { position: sv.camera.position.slice(), target: sv.camera.target.slice(), fov: sv.camera.fov, ...(sv.camera.parallel ? { parallel: true } : {}) };
     const s = sv.section || {}, plane = s.on && ((s.planes || []).find(p => p.id === s.active) || (s.planes || [])[0]);
     if (plane) { const { n, d } = planeOf(plane); v.cut = { normal: n, d }; } else delete v.cut;
@@ -807,22 +936,34 @@ function bindVpInspector(host, v) {
     changed(true);
   });
   host.querySelectorAll('[data-f]').forEach(i => i.onchange = () => {
+    const changed = edit();
     const k = i.dataset.f;
     v[k] = k === 'scale' ? Number(i.value) : i.value;
     if (k === 'source') v.title = SCHEDULE_SOURCES[v.source];
-    if (k === 'photoId') { v.page = 1; const ph = prop.photos.find(p => p.id === v.photoId); if (ph) v.title = ph.name.replace(/\.[a-z0-9]+$/i, ''); }
+    if (k === 'photoId') { delete v.crop; v.page = 1; const ph = prop.photos.find(p => p.id === v.photoId); if (ph) v.title = ph.name.replace(/\.[a-z0-9]+$/i, ''); }
     if (k === 'title') renderLists();
     changed(['source', 'photoId', 'scale'].includes(k));
   });
-  host.querySelectorAll('[data-num]').forEach(i => i.onchange = () => { const n = Number(i.value); if (Number.isFinite(n)) { v[i.dataset.num] = n; Object.assign(v, normalizeViewport(v)); changed(); } });
-  host.querySelectorAll('[data-bool]').forEach(i => i.onchange = () => { v[i.dataset.bool] = i.checked; numberViewports(curSet()); changed(); });
+  host.querySelectorAll('[data-num]').forEach(i => i.onchange = () => {
+    const n = i.valueAsNumber, key = i.dataset.num;
+    if (!Number.isFinite(n)) { i.value = v[key]; return; }
+    const changed = edit();
+    if (key === 'page' && n !== v.page) delete v.crop;
+    v[key] = n;
+    Object.assign(v, normalizeViewport(v));
+    i.value = v[key];
+    changed();
+  });
+  host.querySelectorAll('[data-bool]').forEach(i => i.onchange = () => { const changed = edit(); v[i.dataset.bool] = i.checked; numberViewports(curSet()); changed(); });
   host.querySelectorAll('[data-len]').forEach(i => i.onchange = () => {
+    const changed = edit();
     const k = i.dataset.len;
     if (k === 'depth' && !i.value.trim()) { v.depth = 0; changed(true); return; }
     const m = parseLen(i.value, 'feet');
     if (Number.isFinite(m) && m > 0) { v[k] = m; changed(true); } else i.value = v[k] ? fmtLen(v[k]) : '';
   });
   host.querySelectorAll('[data-target]').forEach(i => i.onchange = () => {
+    const changed = edit();
     const ids = new Set(planCalloutIds(curSet(), v));
     if (i.checked) ids.add(i.dataset.target); else ids.delete(i.dataset.target);
     v.callouts = [...ids]; changed();
@@ -830,14 +971,17 @@ function bindVpInspector(host, v) {
   host.querySelector('[data-move-view]')?.addEventListener('change', e => {
     const source = curSheet(), target = curSet().sheets.find(s => s.id === e.target.value);
     if (!target || target === source) return;
+    const changed = edit();
     source.viewports = source.viewports.filter(o => o.id !== v.id);
     target.viewports.push(v);
     numberViewports(curSet());
-    sheetId = target.id; adjustId = ''; touch(); render();
+    sheetId = target.id; adjustId = ''; changed(); render();
   });
-  host.querySelectorAll('[data-layer]').forEach(i => i.onchange = () => { v.layers[i.dataset.layer] = i.checked; changed(); });
+  host.querySelectorAll('[data-layer]').forEach(i => i.onchange = () => { const changed = edit(); v.layers[i.dataset.layer] = i.checked; changed(); });
   host.querySelector('[data-fit]')?.addEventListener('click', async () => {
     const b = await planBox();
+    if (curVp() !== v) return;
+    const changed = edit();
     if (v.kind === 'plan') { v.center = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]; v.scale = fitScale(b.maxX - b.minX + 1.5, b.maxY - b.minY + 1.5, v.w, v.h); }
     else {
       const f = lineFrame(v);
@@ -849,14 +993,20 @@ function bindVpInspector(host, v) {
     }
     changed(true);
   });
-  host.querySelector('[data-flip]')?.addEventListener('click', () => { v.flip = !v.flip; changed(true); });
+  host.querySelector('[data-flip]')?.addEventListener('click', () => { const changed = edit(); v.flip = !v.flip; changed(true); });
   host.querySelector('[data-side]')?.addEventListener('change', async e => {
-    const b = await planBox(); v.side = e.target.value; v.line = elevationLine(b, v.side); v.flip = false; v.center = [0, v.center[1]];
+    const b = await planBox();
+    if (curVp() !== v) return;
+    const changed = edit();
+    v.side = e.target.value; v.line = elevationLine(b, v.side); v.flip = false; v.center = [0, v.center[1]];
     v.title = 'Elevation, ' + ELEVATION_SIDES[v.side].toLowerCase(); changed(true);
   });
   host.querySelector('[data-preset]')?.addEventListener('change', async e => {
     const val = e.target.value;
     if (!val) return;
+    const bounds = val.startsWith('wall:') ? null : await planBox();
+    if (curVp() !== v) return;
+    const changed = edit();
     if (val.startsWith('wall:')) {
       // Interior elevation: a cut a little in front of the wall's positive face, looking at it.
       const w = prop.walls.find(x => x.id === val.slice(5));
@@ -872,15 +1022,17 @@ function bindVpInspector(host, v) {
       v.wallId = w.id;
       v.title = 'Interior elevation, wall ' + (prop.walls.indexOf(w) + 1);
     } else {
-      const b = await planBox(); v.line = lineThrough(b, val); v.flip = false; v.depth = 0; v.wallId = '';
+      v.line = lineThrough(bounds, val); v.flip = false; v.depth = 0; v.wallId = '';
     }
     v.center = [0, v.center[1]];
     changed(true);
   });
-  host.querySelector('[data-fov]')?.addEventListener('input', e => { v.camera.fov = Number(e.target.value); drawSheet(); touchSoon(); });
+  host.querySelector('[data-fov]')?.addEventListener('input', e => { const changed = edit(); v.camera.fov = Number(e.target.value); changed(false, 'lens-' + v.id); });
   host.querySelectorAll('[data-cam]').forEach(b => b.onclick = async () => {
+    const bb = b.dataset.cam === 'last' ? null : await planBox();
+    if (curVp() !== v) return;
+    const changed = edit();
     if (b.dataset.cam === 'last') { const c = lastCameraView(prop.id); if (c) v.camera = { position: [...c.position], target: [...c.target], fov: c.fov }; changed(true); return; }
-    const bb = await planBox();
     const cx = (bb.minX + bb.maxX) / 2, cz = (bb.minY + bb.maxY) / 2, r = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 3) * 1.15;
     const sx = b.dataset.cam.includes('e') ? 1 : -1, sz = b.dataset.cam.startsWith('s') ? 1 : -1;
     v.camera = { position: [cx + sx * r, r * 0.85, cz + sz * r], target: [cx, 1, cz], fov: v.camera.fov || 45 };
@@ -888,9 +1040,11 @@ function bindVpInspector(host, v) {
   });
   host.querySelector('[data-pos]')?.addEventListener('change', e => {
     const p = (prop.photoPositions || []).find(x => x.id === e.target.value);
+    const changed = edit();
     if (p && p.view) { v.camera = { position: [...p.view.position], target: [...p.view.target], fov: p.view.fov }; v.title = 'Position ' + p.number + (p.name ? ', ' + p.name : ''); changed(true); }
   });
   host.querySelector('[data-dup]').onclick = () => {
+    const changed = edit();
     const copy = normalizeViewport({ ...JSON.parse(JSON.stringify(v)), id: undefined, x: v.x + 0.25, y: v.y + 0.25 });
     curSheet().viewports.push(copy); numberViewports(curSet()); selectedId = copy.id; changed(true);
   };
