@@ -228,7 +228,7 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
     else if (v.kind === 'text') body = textSvg(v, report);
     else {
       const href = img && safeImageHref(img.href);
-      if (href) body += `<image href="${esc(href)}" x="0" y="0" width="${n2(vw)}" height="${n2(vh)}" preserveAspectRatio="${v.kind === 'image' ? 'xMidYMid meet' : 'none'}"/>`;
+      if (href) body += `<image href="${esc(href)}" x="0" y="0" width="${n2(vw)}" height="${n2(vh)}" preserveAspectRatio="${v.kind === 'image' || v.crop ? 'xMidYMid meet' : 'none'}"/>`;
       if (v.kind === 'plan') body += planVectorSvg(prop, v, data.settings) + planMarksSvg(v, planCallouts(set, v), links);
       const problem = viewportProblems(prop, v) || (img && img.error) || '';
       if (!img && opts.screen && v.kind !== 'plan') body += text(vw / 2, vh / 2, 'Rendering…', { size: 8, anchor: 'middle', fill: '#999' });
@@ -241,8 +241,15 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
       <g clip-path="url(#${clip})">${body}</g>${label(v)}${opts.screen && !sel ? hitRect('rgba(0,0,0,0.12)', 0.6, true) : ''}</g>`);
     // The selected view's frame and corner handle go on top of every other view, so a view
     // overlapping it never hides the handle.
-    if (sel) overlay = `<g transform="translate(${n2(v.x * PT)} ${n2(v.y * PT)})">${hitRect(opts.adjustId === v.id ? '#1f6feb' : '#e8973a', 1.6, false)}` +
-      (opts.adjustId !== v.id ? `<rect class="dc-vp-handle" data-handle="${esc(v.id)}" x="${n2(vw - 5)}" y="${n2(vh - 5)}" width="10" height="10" fill="#e8973a"/>` : '') + '</g>';
+    if (sel) {
+      const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(edge => {
+        const x = edge.includes('w') ? 0 : edge.includes('e') ? vw : vw / 2;
+        const y = edge.includes('n') ? 0 : edge.includes('s') ? vh : vh / 2;
+        const size = Math.min(10 / (opts.zoom || 1), vw / 3, vh / 3);
+        return `<rect class="dc-vp-handle" data-handle="${esc(v.id)}" data-edge="${edge}" x="${n2(x - size / 2)}" y="${n2(y - size / 2)}" width="${n2(size)}" height="${n2(size)}" fill="#fff" stroke="#ab6419" vector-effect="non-scaling-stroke" cursor="${edge}-resize"/>`;
+      });
+      overlay = `<g transform="translate(${n2(v.x * PT)} ${n2(v.y * PT)})">${hitRect(opts.adjustId === v.id ? '#1f6feb' : '#e8973a', 1.6, false)}${opts.adjustId === v.id ? '' : handles.join('')}</g>`;
+    }
   }
   parts.push(overlay);
   if (opts.screen) for (const l of links) {

@@ -53,7 +53,6 @@
 .dc-paper { margin: 0 auto; background: #fff; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6); }
 .dc-paper svg { display: block; user-select: none; }
 .dc-paper .dc-vp-hit { cursor: move; }
-.dc-paper .dc-vp-handle { cursor: nwse-resize; }
 .dc-blank { color: var(--faint); font-size: 13px; text-align: center; margin-top: 18vh; }
 .dc-status { min-height: 22px; padding: 3px 12px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); background: var(--panel); white-space: pre-line; max-height: 140px; overflow: auto; }
 .dc-viewer { display: grid; place-items: start center; }
@@ -109,3 +108,15 @@
 .dc-pdf-link:hover, .dc-pdf-link:focus-visible { outline: 1px solid #b3261e; }
 .dc-mark-fix { display: flex; align-items: start; justify-content: space-between; gap: 6px; margin: 6px 0; overflow-wrap: anywhere; }
 .dc-issue-info code { display: block; overflow-wrap: anywhere; }
+
+.dc-crop { width: fit-content; max-width: calc(100vw - 32px); padding: 18px; }
+.dc-crop h2 { margin: 0; font-size: 18px; }
+.dc-crop p { margin: 8px 0 12px; color: var(--dim); }
+.dc-crop-stage { position: relative; width: fit-content; margin: auto; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; }
+.dc-crop-stage img { display: block; max-width: min(70vw, 800px); max-height: 55vh; }
+.dc-crop-selection { position: absolute; border: 2px solid white; outline: 1px solid #222; box-shadow: 0 0 0 200vmax #0009; pointer-events: none; }
+.dc-crop fieldset { display: flex; gap: 8px; border: 0; margin: 12px 0; padding: 0; }
+.dc-crop legend { margin-bottom: 6px; }
+.dc-crop label { display: grid; gap: 3px; min-width: 0; color: var(--dim); }
+.dc-crop input { width: 100%; max-width: 80px; }
+.dc-crop .dc-btn-row { justify-content: flex-end; }

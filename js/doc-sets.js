@@ -161,6 +161,15 @@ export function normalizeViewport(v) {
     out.text = str(v.text).slice(0, 20000);
     out.fontSize = fin(v.fontSize) ? clamp(num(v.fontSize), 5, 72) : 9;
   }
+  if (['image', 'view3d'].includes(v.kind)) {
+    const crop = vec(v.crop, 4);
+    if (crop) {
+      const [x, y, w, h] = crop;
+      if (x >= 0 && x < 1 && y >= 0 && y < 1 && w > 0 && h > 0 && x + w <= 1.000001 && y + h <= 1.000001) {
+        out.crop = [x, y, Math.min(w, 1 - x), Math.min(h, 1 - y)];
+      }
+    }
+  }
   // A model view's own tag visibility, as in a LayOut scene: { tagId | '_untagged': shown }.
   // A tag not listed follows the model's current visibility.
   if (MODEL_KINDS.includes(v.kind)) {

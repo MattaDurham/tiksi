@@ -371,7 +371,7 @@ export const chapters = [
     caption: 'A sheet with a floor plan cut at 3\'-11", a section through the plan, a 3D view and a door schedule, with the title block down the right edge.',
     steps: [
       'Open DOCUMENTS and choose NEW SET. A set starts with one sheet on 11 x 17 paper; change the paper, orientation and title block in the panel on the right.',
-      'Use ADD to place a PLAN, SECTION, ELEVATION, 3D VIEW, PHOTO OR PAGE, SCHEDULE or TEXT on the sheet. Drag a view to move it and drag its corner to resize it.',
+      'Use ADD to place a PLAN, SECTION, ELEVATION, 3D VIEW, PHOTO OR PAGE, SCHEDULE or TEXT on the sheet. Drag a view to move it. Drag a side or corner handle to resize the box. Hold Shift and scroll to zoom the sheet around the pointer.',
       'Select a view to set its scale, style, level, cut height or camera. Double-click a model view to adjust it on the sheet: drag to pan, scroll to change the scale, or orbit a 3D view.',
       'Add sheets with ADD SHEET. Drawing numbers run across the set, and section cuts are marked on the plans.',
       'DOWNLOAD PDF for a copy, or SAVE PDF TO PROJECT to keep it in the property as the next revision. Open saved PDFs and uploaded drawings from the drawing set dropdown. Choose a sheet by its thumbnail, use the arrow keys, or scroll past the edge of the page. Product documents are under PRODUCTS → SPEC SHEETS.',
@@ -381,6 +381,8 @@ export const chapters = [
       ['Drawing scale', 'Orthographic views use architectural scales from 1" = 1\'-0" to 1/32" = 1\'-0", with a FIT button to frame the plan.'],
       ['Plan layer', 'Plans draw the cut walls solid, door swings, windows, wall dimensions and room names with areas as crisp vectors over the model.'],
       ['Schedules', 'Door and window, room, product and scope item lists stay in step with the model, PRODUCTS and ESTIMATE. A PLAN view can show each door and window\'s number from the schedule (Door and window numbers, with Wall dimensions and Room names and areas).'],
+      ['Image crops', 'Select a photo, rendering, PDF page or 3D view and choose CROP IMAGE. Drag over the part to keep, or enter edge percentages, then apply. Reset crop restores the whole image.'],
+      ['Undo and redo', 'Use the drawing toolbar or Cmd/Ctrl+Z to undo a layout edit. Cmd/Ctrl+Shift+Z redoes it.'],
       ['Revisions', 'Each saved PDF becomes the next revision in the title block and a document of the property, so it travels in the project file.'],
     ],
     note: 'Views are rendered images of the model at the chosen scale; check dimensions on site before ordering or cutting. PDFs are printed at 150 dots per inch.',
