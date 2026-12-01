@@ -246,3 +246,9 @@
   body:has(#print-root .to-sheet) > :not(#print-root) { display: none !important; }
   .to-sheet .to-visual img, .to-sheet .to-visual > svg { height: 1.75in; }
 }
+
+.tc-compare-menu { position: fixed; inset: auto; margin: 0; padding: 10px; max-width: min(300px, 94vw); max-height: 85vh; overflow: auto; border: 1px solid var(--line-2); border-radius: var(--radius); color: var(--text); background: var(--panel, #252a2e); box-shadow: 0 5px 22px #0006; }
+.tc-compare-menu:popover-open, .tc-compare-menu > div, .tc-compare-menu label { display: grid; gap: 6px; }
+.tc-compare-menu .btn { width: 100%; justify-content: flex-start; }
+.tc-compare-menu span, .tc-compare-menu label { font-size: 12px; }
+.tc-compare-menu select { max-width: 100%; min-width: 0; }

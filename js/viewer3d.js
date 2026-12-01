@@ -80,7 +80,8 @@ import { renderObjectList, showListTab, revealInList, objectThing, hiddenState }
 import { TRIM_STYLES, trimTemplate, swapTrimProduct, swapWainscot, setFrameLayout, setTrimY, trimExtent, trimStyle, trimProduct, trimLabel, isField, roomFaces,
   boardPart, boardBox, placeBoard, removeBoard, copyBoard, restoreBoard, restoreAllBoards, boardName, boardPlace, boardChanges } from './trims.js';
 import { trimDesign, designValues, setDesignParam, stickySnap, SCOPE_LABELS } from './trim-design.js';
-import { trimPanelHtml, bindTrimPanel, addTrimHtml, bindAddTrim, boardPanelHtml, bindBoardPanel } from './trim-panel.js';
+import { rememberComparisonPick } from './trim-comparison-scope.js';
+import { openMouldingChoices, trimPanelHtml, bindTrimPanel, addTrimHtml, bindAddTrim, boardPanelHtml, bindBoardPanel } from './trim-panel.js';
 import { boardDims, sectionDims, besideOf, nearestHold, roundStick } from './trim-dims.js';
 import { createPaintTool } from './paint-tool.js';
 import { paintFace, regionLabel, trimDivides, wallPartFinish } from './wall-regions.js';
@@ -2413,7 +2414,8 @@ function onPointerUp(e) {
   const thing = thingForHit(hit, again && !e.shiftKey);
   // A piece grouped in a subproject (project-pieces.js) brings the rest of its group with it;
   // a double-click goes one level in (drillPiece); Alt-click picks the one piece.
-  lastClickedPiece = thing.sel && PIECE_KINDS[thing.sel.kind] && thing.sel.kind !== 'scan' ? { kind: thing.sel.kind, id: thing.sel.id } : null;
+  if (thing.sel?.kind === 'trim' && lastClickedPiece?.id !== thing.sel.id) openMouldingChoices(trimById(thing.sel.id)?.style);
+  lastClickedPiece = thing.sel && PIECE_KINDS[thing.sel.kind] && thing.sel.kind !== 'scan' ? { kind: thing.sel.kind, id: thing.sel.id, board: boardOfHit(hit) } : null;
   if (lastClickedPiece && !e.shiftKey && drillPiece(hit, again, e.altKey)) return;
   pickThing(thing, e.shiftKey);
 }
@@ -2972,6 +2974,9 @@ function stepTrimCols(t, x, delta) {
 function renderTrimPanel() {
   const list = trimIds().map(trimById).filter(Boolean);
   if (!list.length) { selection = null; tagPicks = []; picked = []; return renderInspectorBody(); }
+  const clicked = list.find(t => t.id === lastClickedPiece?.id);
+  const anchor = clicked || list.find(t => t.id === selection?.id) || list[0];
+  rememberComparisonPick(prop.id, anchor.id, selection?.board || (clicked && lastClickedPiece.board));
   if (selection && selection.board && list.length === 1 && renderBoardPanel(list[0], selection.board)) return;
   const design = designNow(), ids = list.map(t => t.id);
   const reach = design.members(ids, trimScope), pool = design.pool(ids, trimScope);
@@ -6452,6 +6457,7 @@ function bindTagManager(root) {
 }
 function renderInspectorBody() {
   if (!inspEl) return;
+  if (!trimIds().length) rememberComparisonPick(prop?.id, null);
   if (tool === 'pin') return renderPinPanel();
   if (tool === 'paint' && !match) return paintTool.renderPanel();
   if (tool === 'fov' && !match) return renderFovPanel();

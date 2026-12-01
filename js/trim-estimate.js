@@ -104,7 +104,7 @@ export const isKit = c => String(c && c.length || '').toLowerCase().includes('ki
 // ---------- step 1: the pieces, from the drawing ----------
 // design: trimDesign({ prop, projects, levelOf, wallsOn, roomsOn, openingsOn, heightOf }) built as MODEL does.
 // include(t): which trim sections to take (default all). Returns { pieces, faces } in metres.
-export function trimPieces({ prop, projects = [], design, include = null }) {
+export function trimPieces({ prop, projects = [], design, include = null, boardSwap = null }) {
   const projById = Object.fromEntries((projects || []).map(p => [p.id, p]));
   const roomById = Object.fromEntries((prop.rooms || []).map(r => [r.id, r]));
   const pieces = [], faces = new Map(), skipped = [];
@@ -153,12 +153,14 @@ export function trimPieces({ prop, projects = [], design, include = null }) {
     for (const q of lay.parts) {
       if (q.role === 'backer') continue;
       if (q.kind === 'run') {
+        const swap = boardSwap?.sectionId === t.id && boardSwap.boardKey === q.key ? boardSwap.product : null;
+        const board = swap ? { ...base, product: swap.id, style: swap.style, W: swap.W, T: swap.T } : base;
         const ux = (i.wall.bx - i.wall.ax) / L, uy = (i.wall.by - i.wall.ay) / L;
         const [h0, h1] = [hx(q.x0), hx(q.x1)].sort((m, n) => m - n);
         const eA = end(Math.abs(q.x0 - i.x0) < 1e-4, i.x0, 0, q.mitreA), eB = end(Math.abs(q.x1 - i.x1) < 1e-4, i.x1, L, q.mitreB);
-        pieces.push({ ...base, kind: 'run', len: q.x1 - q.x0, y: q.y, x0: q.x0, x1: q.x1, side: t.side,
+        pieces.push({ ...board, boardKey: q.key, kind: 'run', len: q.x1 - q.x0, y: q.y, x0: q.x0, x1: q.x1, side: t.side,
           pA: [i.wall.ax + ux * q.x0, i.wall.ay + uy * q.x0], pB: [i.wall.ax + ux * q.x1, i.wall.ay + uy * q.x1], u: [ux, uy],
-          endA: eA, endB: eB, leftIsA: !flip, h0, h1, v0: q.y, v1: q.y + (q.W || p.W) });
+          endA: eA, endB: eB, leftIsA: !flip, h0, h1, v0: q.y, v1: q.y + (swap?.W || q.W || p.W) });
       } else if (q.kind === 'frame') {
         fi++;
         const wd = q.x1 - q.x0, ht = q.y1 - q.y0;
