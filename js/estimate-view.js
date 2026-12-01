@@ -517,7 +517,7 @@ function detail(key, job) {
     if (t && !row.carried && !row.added && t.supplies.some(x => x.id === id && x.need === row.need && x.packages === row.packages))
       return supplyDetail(t, id);
     return { kind: 'Supply', title: esc(supplyName(row)), sub: esc(row.package || ''),
-      html: kv([['Packages needed', fmtQ(row.demand)], ['Available from above', fmtQ(row.carried)],
+      html: '<h4>How many</h4>' + (t && row.per && row.per in t.house ? link('measure:' + row.per, esc(amountOf(row.per, t.house[row.per]))) : '') + kv([['Packages needed', fmtQ(row.demand)], ['Available from above', fmtQ(row.carried)],
         ['Packages to buy', row.packages], ['Cost', m2(row.ext)], ['Supplier', ext(row.url, esc(row.store || 'Product'))]])
         + `<p>${esc(row.basis || '')}</p>` };
   }

@@ -7653,10 +7653,11 @@ export function showElements(ids, { frame = true } = {}) {
       if (scanObjs[id]) objects.push(scanObjs[id]);
       continue;
     }
-    if (!wall && !room && !fixture) continue;
+    const trim = !wall && !room && !fixture && (prop.trims || []).find(t => t.id === id);
+    if (!wall && !room && !fixture && !trim) continue;
     const level = wall ? levelOfWall(prop, wall) : room ? levelOfRoom(prop, room) : null;
     if (level && hiddenLevels().has(level.id)) toggleLevel(level.id);
-    const kind = opening ? 'opening' : wall ? 'wall' : room ? 'room' : 'fixture';
+    const kind = opening ? 'opening' : wall ? 'wall' : room ? 'room' : trim ? 'trim' : 'fixture';
     const key = planKey(kind, id);
     things.push({ key, keys: [key], scanId: null, name: '', sel: { kind, id } });
     const g = findGroupFor(kind, id) || (wall && findGroupFor('wall', wall.id));
