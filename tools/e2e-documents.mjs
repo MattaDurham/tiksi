@@ -70,7 +70,7 @@ try {
   });
   await page.goto(url + '/#/documents');
   await page.locator('[data-new-set]').waitFor();
-  check(await page.locator('.dc-empty').first().isVisible(), 'DOCUMENTS starts with no drawing sets');
+  check(await page.locator('[data-set]').count() === 0, 'DOCUMENTS starts with no drawing sets');
   await page.locator('[data-new-set]').click();
   check((await page.locator('[data-sheet]').count()) === 1, 'NEW SET makes a set with one sheet');
   for (const kind of ['plan', 'section', 'elevation', 'view3d']) { await page.locator(`[data-add="${kind}"]`).click(); await page.waitForTimeout(250); }
@@ -165,6 +165,33 @@ try {
   check(list.find(v => v.kind === 'schedule').number === 5, 'the schedule on sheet A2 is drawing 5');
   check((await page.locator('[data-sheet]').allTextContents()).join('|').includes('A2'), 'the second sheet is A2');
 
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-sheet] img')].every(i => i.naturalWidth > 0));
+  await page.keyboard.press('ArrowLeft');
+  check(await page.locator('[aria-current="page"][data-index="0"]').count() === 1, 'left arrow goes to the previous live sheet');
+  await page.locator('[data-sheet-f="title"]').focus();
+  await page.keyboard.press('ArrowRight');
+  check(await page.locator('[aria-current="page"][data-index="0"]').count() === 1, 'editing the title keeps arrow keys in the field');
+  await page.locator('[data-sheet-f="title"]').blur();
+  await page.locator('[data-stage]').hover();
+  await page.mouse.wheel(0, 180);
+  await page.locator('[aria-current="page"][data-index="1"]').waitFor();
+  await page.keyboard.press('ArrowDown');
+  check(await page.locator('[aria-current="page"][data-index="1"]').count() === 1, 'scroll advances a sheet and the last sheet is bounded');
+
+  const name = page.locator('[data-set-f="name"]');
+  const previousName = await name.inputValue();
+  const longName = 'Interior wall elevations and finish details for the first and second floor renovation issue';
+  await name.fill(longName);
+  await name.press('Tab');
+  await page.locator('[data-picker]').click();
+  const option = page.locator('[data-set]').first();
+  check(await option.locator('b').innerText() === longName && await option.locator('b').evaluate(b =>
+    b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 && b.offsetHeight > parseFloat(getComputedStyle(b).fontSize) * 2),
+    'the dropdown wraps a long drawing set name across visible lines');
+  await page.keyboard.press('Escape');
+  await name.fill(previousName);
+  await name.press('Tab');
+
   // Remove a view from the inspector.
   await page.locator(`.dc-vp-hit[data-vp="${list.find(v => v.kind === 'text').id}"]`).click({ position: { x: 5, y: 5 } });
   await page.locator('[data-del]').click();
@@ -227,14 +254,22 @@ try {
   check(info.parsedPages === 2 && info.pages === 2, 'the PDF has one page per sheet');
   check(info.paths && info.images > 0 && info.text.includes('Test House'), 'the saved sheet contains vector paths, raster viewports and searchable title text');
   check(/>1 {3}\d{4}-\d{2}-\d{2} {3}Issued</.test(await page.locator('.dc-paper svg').innerHTML()), 'the title block lists revision 1');
+  await page.locator('[data-picker]').click();
   await page.locator('[data-doc]').first().click();
   await page.locator('.dc-viewer-page img').waitFor();
-  check((await page.locator('.dc-pager').textContent()).includes('Page 1 of 2'), 'the saved PDF opens in SAVED DOCUMENTS with its two pages');
+  check((await page.locator('.dc-pager').textContent()).includes('Page 1 of 2'), 'the saved PDF opens from the drawing set dropdown with its two pages');
+
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-index] img')].every(i => i.naturalWidth > 0));
+  await page.keyboard.press('ArrowRight');
+  check((await page.locator('.dc-pager').textContent()).includes('Page 2 of 2'), 'right arrow advances the PDF and its page list together');
+  await page.locator('[data-index="0"]').click();
+  check((await page.locator('.dc-pager').textContent()).includes('Page 1 of 2'), 'a PDF thumbnail opens its page');
 
   // The set is part of the property: it is still there after a reload.
   // Reload once the browser's saved copy holds the revision (autosave runs a moment after a change).
   await page.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('tiksi.workspace.v1')).properties.some(p => p.docSets?.[0]?.revisions.length === 1); } catch { return false; } });
   await page.reload();
+  await page.locator('[data-picker]').click();
   await page.locator('[data-set]').first().waitFor();
   const kept = await prop('return { sheets: p.docSets[0].sheets.length, views: p.docSets[0].sheets.flatMap(s => s.viewports).length, revs: p.docSets[0].revisions.length }');
   check(kept.sheets === 2 && kept.views === 5 && kept.revs === 1, 'after a reload the set still has 2 sheets, 5 views and revision 1');
