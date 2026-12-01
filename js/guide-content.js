@@ -374,7 +374,7 @@ export const chapters = [
       'Use ADD to place a PLAN, SECTION, ELEVATION, 3D VIEW, PHOTO OR PAGE, SCHEDULE or TEXT on the sheet. Drag a view to move it and drag its corner to resize it.',
       'Select a view to set its scale, style, level, cut height or camera. Double-click a model view to adjust it on the sheet: drag to pan, scroll to change the scale, or orbit a 3D view.',
       'Add sheets with ADD SHEET. Drawing numbers run across the set, and section cuts are marked on the plans.',
-      'DOWNLOAD PDF for a copy, or SAVE PDF TO PROJECT to keep it in the property as the next revision. Saved PDFs, uploaded drawings and product documents are listed under SAVED DOCUMENTS.',
+      'DOWNLOAD PDF for a copy, or SAVE PDF TO PROJECT to keep it in the property as the next revision. Open saved PDFs and uploaded drawings from the drawing set dropdown. Choose a sheet by its thumbnail, use the arrow keys, or scroll past the edge of the page. Product documents are under PRODUCTS → SPEC SHEETS.',
     ],
     features: [
       ['Live views', 'Plan cuts, sections, elevations and 3D views render from the current model, including imported SketchUp and scan models, every time the model changes.'],

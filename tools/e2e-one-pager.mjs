@@ -212,6 +212,7 @@ try {
   await page.locator('[data-op-open]').waitFor();
   check(/Version 2 saved/.test(await page.locator('.send-card .send-state').first().textContent()), 'SEND says version 2 is the newest');
   await page.goto(url + '/#/documents');
+  await page.locator('[data-picker]').click();
   await page.locator('[data-saved] [data-doc]').first().waitFor();
   await page.locator('[data-saved] [data-doc]', { hasText: 'one-pager v2' }).click();
   await page.waitForFunction(() => { const i = document.querySelector('.dc-viewer-page img'); return i && i.src.startsWith('data:image/jpeg'); }, null, { timeout: 90000 });

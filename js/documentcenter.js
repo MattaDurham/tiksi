@@ -6,7 +6,7 @@
 
 import {
   ws, touch, onChange, activeProperty, escapeHtml as esc, fmtLen, parseLen, isoToday, levelHeight, activeLevel,
-  projectSlice, localDrawingBaseline, commitLocalDrawingIssue, deleteFile, deleteThumb,
+  localDrawingBaseline, commitLocalDrawingIssue, deleteFile, deleteThumb,
 } from './store.js';
 import { icon } from './icons.js';
 import { touchDevice } from './render-quality.js';
@@ -24,6 +24,7 @@ import { tagShown, UNTAGGED_LABEL, OVERRIDE_UNTAGGED } from './tags.js';
 import { sheetSvg } from './sheet-compose.js';
 import { modelBounds } from './geometry.js';
 import { planeOf } from './section-planes.js';
+import { isPictureRef } from './picture-assets.js';
 import { photoBytes } from './photos-store.js';
 import { renderPdfPage, addDocumentFromFile, stageDocument } from './documents.js';
 import { drawingInputs, captureDrawing, drawingProblems } from './drawing-issue.js';
@@ -50,6 +51,8 @@ let redrawTimer = null, status = '';
 
 const curSet = () => (prop?.docSets || []).find(s => s.id === setId) || null;
 const curSheet = () => curSet()?.sheets.find(s => s.id === sheetId) || null;
+const curDoc = () => viewing && (prop.photos || []).find(d => d.id === viewing.id);
+let thumbObserver, thumbCache = new Map(), thumbQueue = Promise.resolve();
 const curVp = () => curSheet()?.viewports.find(v => v.id === selectedId) || null;
 const allVps = () => (curSet()?.sheets || []).flatMap(s => s.viewports);
 
@@ -64,7 +67,7 @@ export function mount(root) {
   offChange = onChange(() => {
     if (!el) return;
     clearTimeout(redrawTimer);
-    redrawTimer = setTimeout(() => { if (el) { drawSheet(); renderLists(); } }, 120);
+    redrawTimer = setTimeout(() => { if (el) { thumbCache = new Map(); drawSheet(); renderLists(); } }, 120);
   });
   window.addEventListener('keydown', onKey);
 }
@@ -74,6 +77,7 @@ export function unmount() {
   offChange = null;
   window.removeEventListener('keydown', onKey);
   clearTimeout(redrawTimer);
+  thumbObserver?.disconnect(); thumbCache = new Map();
   el = null; adjustId = '';
   releaseRenderer();
   cache.clear(); images = new Map();
@@ -84,15 +88,20 @@ export function unmount() {
 function render() {
   el.innerHTML = `<div class="dc-layout">
     <aside class="dc-side">
-      <div class="dc-side-scroll">
-        <section><div class="dc-h"><span class="kicker">DRAWING SETS</span><button class="btn small" data-new-set>${icon('plus', { size: 11 })}NEW SET</button></div><div data-sets></div></section>
-        <section data-sheets-box><div class="dc-h"><span class="kicker">SHEETS</span><button class="btn small" data-new-sheet>${icon('plus', { size: 11 })}ADD SHEET</button></div><div data-sheets></div></section>
-        <section><div class="dc-h"><span class="kicker">SAVED DOCUMENTS</span><label class="btn small" title="Add a PDF or an image to this property's documents">${icon('upload', { size: 11 })}ADD<input type="file" accept="application/pdf,image/*" data-add-doc hidden></label></div><div data-saved></div></section>
+      <div class="dc-picker-head">
+        <div class="dc-h"><span class="kicker">DRAWING SETS</span><button class="btn small" data-new-set>${icon('plus', { size: 11 })}NEW SET</button></div>
+        <button class="dc-row dc-choice dc-trigger" popovertarget="dc-picker" data-picker title="Choose a drawing set or saved file"></button>
+        <div id="dc-picker" class="dc-picker" popover aria-label="Drawing sets and files">
+          <div class="dc-subh">DRAWING SETS</div><div data-sets></div>
+          <div class="dc-h"><span class="dc-subh">SAVED FILES</span><label class="btn small" title="Add a PDF or image">ADD FILE<input type="file" accept="application/pdf,image/*" data-add-doc></label></div>
+          <div data-saved></div>
+        </div>
       </div>
+      <div class="dc-side-scroll"><section data-sheets-box><div class="dc-h"><span class="kicker">SHEETS</span><button class="btn small" data-new-sheet>${icon('plus', { size: 11 })}ADD SHEET</button></div><nav data-sheets aria-label="Sheet navigation"></nav></section></div>
     </aside>
     <main class="dc-main">
       <div class="dc-toolbar" data-toolbar></div>
-      <div class="dc-stage" data-stage></div>
+      <div class="dc-stage" data-stage tabindex="0" role="region" aria-label="Drawing viewer" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"></div>
       <div class="dc-status" data-status role="status"></div>
     </main>
     <aside class="dc-inspector" data-inspector></aside>
@@ -106,57 +115,176 @@ function render() {
   el.querySelector('[data-add-doc]').onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
-    try { const d = await addDocumentFromFile(prop, f); viewing = { kind: 'doc', id: d.id, page: 1 }; render(); }
+    try { const d = await addDocumentFromFile(prop, f); selectedId = ''; adjustId = ''; viewing = { kind: 'doc', id: d.id, page: 1 }; render(); }
     catch (err) { setStatus('Could not add ' + f.name + ': ' + err.message); }
   };
+  const picker = el.querySelector('#dc-picker');
+  picker.addEventListener('beforetoggle', e => {
+    if (e.newState !== 'open') return;
+    const rect = el.querySelector('[data-picker]').getBoundingClientRect();
+    picker.style.left = Math.max(8, Math.min(rect.left, innerWidth - Math.min(420, innerWidth - 16) - 8)) + 'px';
+    picker.style.top = (rect.bottom + 4) + 'px';
+  });
+  bindPageScroll(el.querySelector('[data-stage]'));
+  picker.addEventListener('keydown', e => {
+    if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+    const choices = [...picker.querySelectorAll('button, input')];
+    const from = choices.indexOf(document.activeElement);
+    e.preventDefault();
+    choices[(from + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length]?.focus();
+  });
   renderLists();
   renderToolbar();
   if (viewing) renderViewer(); else drawSheet(true);
   renderInspector();
 }
 
+// Render only visible thumbnails. A closed picker and the rest of a long PDF do no rendering work.
+function observeThumbs() {
+  thumbObserver?.disconnect();
+  thumbObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      thumbObserver.unobserve(target);
+      const cache = thumbCache;
+      thumbQueue = thumbQueue.then(async () => {
+        if (exporting || !target.isConnected || cache !== thumbCache) return;
+        const { thumbSheet, thumbSet, thumbDoc, thumbPage } = target.dataset;
+        const key = JSON.stringify([thumbSet, thumbSheet, thumbDoc, thumbPage]);
+        let href = cache.get(key);
+        if (!href) {
+          if (thumbDoc) {
+            const doc = prop.photos.find(d => d.id === thumbDoc);
+            if (doc?.mime === 'application/pdf') {
+              const page = await renderPdfPage(thumbDoc, Number(thumbPage), 160);
+              href = page.canvas.toDataURL('image/jpeg', 0.8);
+            } else href = await imageHref({ kind: 'image', photoId: thumbDoc }, 160, 160);
+          } else {
+            const set = prop.docSets.find(s => s.id === thumbSet);
+            const sheet = set?.sheets.find(s => s.id === thumbSheet);
+            if (!sheet) return;
+            const pics = new Map(), paper = paperOf(set), scale = 160 / Math.max(paper.w, paper.h);
+            for (const v of sheet.viewports) {
+              if (v.kind === 'text' || v.kind === 'schedule') continue;
+              if (exporting || !target.isConnected || cache !== thumbCache) return;
+              pics.set(v.id, { href: await imageHref(v, Math.max(1, Math.round(v.w * scale)), Math.max(1, Math.round(v.h * scale))) });
+            }
+            const svg = sheetSvg(prop, set, sheet, pics, { index: set.sheets.indexOf(sheet), count: set.sheets.length, date: set.revisions.at(-1)?.date || isoToday() });
+            href = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+          }
+          cache.set(key, href);
+          if (cache.size > 150) cache.delete(cache.keys().next().value);
+        }
+        if (target.isConnected) target.src = href;
+      }).catch(() => { target.title = 'Preview unavailable'; });
+    }
+  });
+  el.querySelectorAll('[data-thumb-sheet], [data-thumb-doc]').forEach(img => thumbObserver.observe(img));
+}
+
+function sheetThumb(set, sh) {
+  return sh ? `<img class="dc-thumb" alt="" data-thumb-set="${esc(set.id)}" data-thumb-sheet="${esc(sh.id)}">` : '';
+}
+function docThumb(d, page = 1) {
+  if (d.thumb && !isPictureRef(d.thumb) && (d.mime !== 'application/pdf' || page === (d.page || 1))) return `<img class="dc-thumb" alt="" src="${esc(d.thumb)}">`;
+  return `<img class="dc-thumb" alt="" data-thumb-doc="${esc(d.id)}" data-thumb-page="${page}">`;
+}
+function choice(thumb, name, meta = '') {
+  return `${thumb}<span class="dc-choice-text"><b>${esc(name)}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</span>`;
+}
 function renderLists() {
   if (!el) return;
-  const sets = prop.docSets;
-  el.querySelector('[data-sets]').innerHTML = sets.length ? sets.map(s => `<button class="dc-row ${s.id === setId && !viewing ? 'active' : ''}" data-set="${esc(s.id)}">
-      <b>${esc(s.name)}</b><span>${s.sheets.length} sheet${s.sheets.length === 1 ? '' : 's'} · ${esc(paperOf(s).label.split(',')[0])}${s.revisions.length ? ' · rev ' + s.revisions[s.revisions.length - 1].n : ''}</span></button>`).join('')
-    : '<p class="dc-empty">No drawing sets yet. NEW SET starts one with a plan sheet.</p>';
-  el.querySelectorAll('[data-set]').forEach(b => b.onclick = () => {
-    setId = b.dataset.set; sheetId = curSet().sheets[0]?.id || ''; selectedId = ''; adjustId = ''; viewing = null; render();
+  const sets = prop.docSets, set = curSet(), doc = curDoc();
+  const docs = (prop.photos || []).filter(d => d.kind === 'document').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const setChoice = s => choice(sheetThumb(s, s.sheets[0]), s.name, s.sheets.length + (s.sheets.length === 1 ? ' sheet' : ' sheets') + ' · ' + paperOf(s).label.split(',')[0] + (s.revisions.length ? ' · rev ' + s.revisions.at(-1).n : ''));
+  el.querySelector('[data-picker]').innerHTML = (doc ? choice(docThumb(doc), doc.name) : set ? setChoice(set) : choice('', 'Choose a set or file')) + '<span aria-hidden="true">▾</span>';
+  el.querySelector('[data-sets]').innerHTML = sets.map(s => `<button class="dc-row dc-choice ${s === set && !viewing ? 'active' : ''}" data-set="${esc(s.id)}">${setChoice(s)}</button>`).join('') || '<p class="dc-empty">No drawing sets yet.</p>';
+  el.querySelector('[data-saved]').innerHTML = docs.map(d => `<button class="dc-row dc-choice ${doc === d ? 'active' : ''}" data-doc="${esc(d.id)}">${choice(docThumb(d), d.name, [d.pageCount > 1 ? d.pageCount + ' pages' : '', String(d.createdAt || '').slice(0, 10)].filter(Boolean).join(' · '))}</button>`).join('') || '<p class="dc-empty">No saved files yet.</p>';
+  el.querySelectorAll('[data-set], [data-doc]').forEach(b => b.onclick = () => {
+    if (b.dataset.set) {
+      setId = b.dataset.set; sheetId = curSet().sheets[0]?.id || ''; viewing = null;
+    } else viewing = { kind: 'doc', id: b.dataset.doc, page: 1 };
+    selectedId = ''; adjustId = ''; render(); el.querySelector('[data-picker]').focus();
   });
-  const set = curSet();
-  el.querySelector('[data-sheets-box]').hidden = !set;
-  if (set) {
-    el.querySelector('[data-sheets]').innerHTML = set.sheets.map((sh, i) => `<div class="dc-sheet-row ${sh.id === sheetId && !viewing ? 'active' : ''}">
-        <button class="dc-row" data-sheet="${esc(sh.id)}"><b>${esc(sh.number)}</b><span>${esc(sh.title)} · ${sh.viewports.length} view${sh.viewports.length === 1 ? '' : 's'}</span></button>
+  el.querySelector('[data-sheets-box]').hidden = !set && !doc;
+  el.querySelector('[data-new-sheet]').hidden = !!doc;
+  const sheets = el.querySelector('[data-sheets]');
+  if (doc) {
+    const revision = sets.flatMap(s => s.revisions).find(r => r.documentId === doc.id);
+    sheets.innerHTML = Array.from({ length: doc.pageCount || 1 }, (_, i) => {
+      const number = revision?.sheets?.[i]?.number;
+      return `<div class="dc-sheet-row"><button class="dc-row dc-choice" data-index="${i}">${choice(docThumb(doc, i + 1), number || 'Page ' + (i + 1), number ? 'Page ' + (i + 1) : '')}</button></div>`;
+    }).join('');
+  } else if (set) {
+    sheets.innerHTML = set.sheets.map((sh, i) => `<div class="dc-sheet-row">
+        <button class="dc-row dc-choice" data-index="${i}" data-sheet="${esc(sh.id)}">${choice(sheetThumb(set, sh), sh.number, sh.title + ' · ' + sh.viewports.length + (sh.viewports.length === 1 ? ' view' : ' views'))}</button>
         <span class="dc-row-tools">
           <button class="icon-btn" data-sheet-up="${i}" title="Move up" ${i ? '' : 'disabled'}>▲</button>
           <button class="icon-btn" data-sheet-down="${i}" title="Move down" ${i < set.sheets.length - 1 ? '' : 'disabled'}>▼</button>
         </span></div>`).join('') || '<p class="dc-empty">No sheets.</p>';
-    el.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => { sheetId = b.dataset.sheet; selectedId = ''; adjustId = ''; viewing = null; render(); });
     const move = (i, d) => { const a = set.sheets; [a[i], a[i + d]] = [a[i + d], a[i]]; numberViewports(set); touch(); renderLists(); drawSheet(); };
-    el.querySelectorAll('[data-sheet-up]').forEach(b => b.onclick = () => move(+b.dataset.sheetUp, -1));
-    el.querySelectorAll('[data-sheet-down]').forEach(b => b.onclick = () => move(+b.dataset.sheetDown, 1));
+    sheets.querySelectorAll('[data-sheet-up]').forEach(b => b.onclick = () => move(+b.dataset.sheetUp, -1));
+    sheets.querySelectorAll('[data-sheet-down]').forEach(b => b.onclick = () => move(+b.dataset.sheetDown, 1));
   }
-  // Saved documents: this property's documents (newest first), then product spec documents
-  // kept in its project folder.
-  const docs = (prop.photos || []).filter(p => p.kind === 'document').slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  const productDocs = projectSlice(prop.id).products.flatMap(p => (p.documents || []).map((d, i) => ({ p, d, i })));
-  const ready = !!(diskWorkspace && diskWorkspace.paths && diskWorkspace.paths[prop.id]);
-  el.querySelector('[data-saved]').innerHTML = (docs.length ? docs.map(d => `<button class="dc-row dc-doc ${viewing && viewing.id === d.id ? 'active' : ''}" data-doc="${esc(d.id)}">
-        ${d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : `<span class="dc-doc-ic">${icon('file')}</span>`}
-        <span><b>${esc(d.name)}</b><span>${d.pageCount > 1 ? d.pageCount + ' pages · ' : ''}${esc(String(d.createdAt || '').slice(0, 10))}</span></span></button>`).join('') : '<p class="dc-empty">No saved documents. Saved drawing sets, uploaded PDFs and drawings appear here.</p>')
-    + (productDocs.length ? `<div class="dc-subh">PRODUCT DOCUMENTS (PROJECT FOLDER)</div>${touchDevice() ? '<p class="dc-empty">These open in your browser.</p>' : ''}` + productDocs.map(({ p, d, i }) => `<button class="dc-row dc-pdoc" data-pdoc="${esc(p.id)}:${i}" ${ready ? '' : 'disabled title="Link this property\'s project folder to open its files"'}>
-        <b>${esc(d.title || d.path)}</b><span>${esc(p.name)} · ${esc(d.kind || 'file')}</span></button>`).join('') : '');
-  el.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { viewing = { kind: 'doc', id: b.dataset.doc, page: 1 }; selectedId = ''; adjustId = ''; render(); });
-  el.querySelectorAll('[data-pdoc]').forEach(b => b.onclick = async () => {
-    const [pid, i] = b.dataset.pdoc.split(':');
-    const p = ws.data.products.find(x => x.id === pid);
-    try { const r = await diskWorkspace.openProjectPath(prop, p.documents[+i].path); setStatus(openedWords(r, p.documents[+i].path)); }
-    catch (e) { setStatus(e.message || 'Could not open the file.'); }
-  });
+  sheets.querySelectorAll('[data-index]').forEach(b => b.onclick = () => showPage(+b.dataset.index));
+  markPage();
+  observeThumbs();
 }
 
+function pageIndex() {
+  return viewing ? viewing.page - 1 : curSet()?.sheets.findIndex(s => s.id === sheetId) ?? -1;
+}
+function markPage() {
+  const current = pageIndex();
+  for (const b of el.querySelectorAll('[data-index]')) {
+    const active = +b.dataset.index === current;
+    b.setAttribute('aria-current', active ? 'page' : 'false');
+    b.parentElement.classList.toggle('active', active);
+  }
+}
+function showPage(index) {
+  const count = viewing ? curDoc()?.pageCount || 1 : curSet()?.sheets.length || 0;
+  if (index < 0 || index >= count) return;
+  selectedId = ''; adjustId = '';
+  if (viewing) { viewing.page = index + 1; renderViewer(); }
+  else { sheetId = curSet().sheets[index].id; drawSheet(true); }
+  const stage = el.querySelector('[data-stage]');
+  stage.scrollTop = 0;
+  markPage(); renderInspector();
+  const side = el.querySelector('.dc-side-scroll');
+  const row = side.querySelector('[aria-current="page"]').getBoundingClientRect(), list = side.getBoundingClientRect();
+  if (row.top < list.top) side.scrollTop += row.top - list.top;
+  else if (row.bottom > list.bottom) side.scrollTop += row.bottom - list.bottom;
+}
+
+// Ordinary scroll pans an enlarged page. One gesture past its edge turns one page.
+function bindPageScroll(stage) {
+  const atEdge = direction => direction > 0
+    ? stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 1 : stage.scrollTop <= 1;
+  let lastWheel = -Infinity, turned = false, travel = 0;
+  stage.addEventListener('wheel', e => {
+    if (adjustId || e.defaultPrevented || e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    const now = performance.now(), direction = Math.sign(e.deltaY);
+    if (now - lastWheel > 180 || (travel && Math.sign(travel) !== direction)) { turned = false; travel = 0; }
+    lastWheel = now;
+    if (turned) { e.preventDefault(); return; }
+    if (!atEdge(direction)) { travel = 0; return; }
+    e.preventDefault();
+    travel += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stage.clientHeight : 1);
+    if (Math.abs(travel) >= 32) { turned = true; showPage(pageIndex() + direction); }
+  }, { passive: false });
+  let start;
+  stage.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, bottom: atEdge(1), top: atEdge(-1) } : null;
+  }, { passive: true });
+  stage.addEventListener('touchend', e => {
+    if (!start || e.touches.length) return;
+    const t = e.changedTouches[0], dy = start.y - t.clientY;
+    if (Math.abs(dy) > 48 && Math.abs(dy) > Math.abs(start.x - t.clientX) && (dy > 0 ? start.bottom : start.top)) showPage(pageIndex() + Math.sign(dy));
+    start = null;
+  }, { passive: true });
+}
 
 function renderToolbar() {
   const bar = el.querySelector('[data-toolbar]');
@@ -510,7 +638,11 @@ function adjustDrag(v, orig, dx, dy, shift) {
 }
 
 function onKey(e) {
-  if (!el || /input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
+  if (!el || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+      e.target.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog') ||
+      (e.target !== document.body && !el.contains(e.target) && !e.target.closest?.('[data-view="documents"], .doc-parts [data-part="drawings"]')) || el.querySelector('#dc-picker:popover-open')) return;
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (step && !adjustId) { e.preventDefault(); showPage(pageIndex() + step); return; }
   if (e.key === 'Escape' && adjustId) { adjustId = ''; setStatus(''); drawSheet(); renderInspector(); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && curVp() && !adjustId) { e.preventDefault(); deleteViewport(); }
 }
@@ -565,14 +697,14 @@ function renderInspector() {
     if (mark) { touch(); renderInspector(); drawSheet(); setStatus('Assigned opening mark ' + mark + '.'); }
   });
   host.querySelector('[data-issue-note]').onchange = e => { set.issueNote = e.target.value.trim(); touch(); };
-  host.querySelectorAll('[data-open-rev]').forEach(b => b.onclick = () => { viewing = { kind: 'doc', id: b.dataset.openRev, page: 1 }; render(); });
+  host.querySelectorAll('[data-open-rev]').forEach(b => b.onclick = () => { selectedId = ''; adjustId = ''; viewing = { kind: 'doc', id: b.dataset.openRev, page: 1 }; render(); });
   host.querySelector('[data-del-sheet]')?.addEventListener('click', () => {
     if (!confirm('Delete sheet ' + sheet.number + ' and its views?')) return;
     set.sheets = set.sheets.filter(s => s !== sheet); numberViewports(set);
     sheetId = set.sheets[0]?.id || ''; touch(); render();
   });
   host.querySelector('[data-del-set]').onclick = () => {
-    if (!confirm('Delete the drawing set "' + set.name + '"? Saved PDFs of it stay in SAVED DOCUMENTS.')) return;
+    if (!confirm('Delete the drawing set "' + set.name + '"? Its saved PDFs will still be available in the drawing set dropdown.')) return;
     prop.docSets = prop.docSets.filter(s => s !== set); setId = prop.docSets[0]?.id || ''; sheetId = curSet()?.sheets[0]?.id || '';
     touch(); render();
   };
@@ -798,7 +930,7 @@ function renderViewer() {
     if (!el || viewing?.id !== d.id || viewing.page !== at || !host.isConnected) return;
     host.innerHTML = `<div class="dc-pdf-paper"><img src="${esc(href)}" alt="${esc(d.name)}">${links.map(l =>
       `<button type="button" class="dc-pdf-link" style="left:${100 * l.x}%;top:${100 * l.y}%;width:${100 * l.w}%;height:${100 * l.h}%" data-pdf-page="${l.page}" aria-label="Open page ${l.page}" title="Open page ${l.page}"></button>`).join('')}</div>`;
-    host.querySelectorAll('[data-pdf-page]').forEach(b => b.onclick = () => { viewing.page = Number(b.dataset.pdfPage); render(); });
+    host.querySelectorAll('[data-pdf-page]').forEach(b => b.onclick = () => { showPage(Number(b.dataset.pdfPage) - 1); });
   })().catch(e => { host.textContent = 'This document could not be shown: ' + e.message; });
 }
 
@@ -821,7 +953,7 @@ function docInspector() {
 }
 
 function bindDocInspector(host) {
-  host.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { viewing.page += +b.dataset.page; renderViewer(); renderInspector(); });
+  host.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { showPage(pageIndex() + Number(b.dataset.page)); });
 }
 
 async function downloadDoc() {
@@ -909,7 +1041,7 @@ async function exportPdf(saveToProject) {
     setStatus('The PDF could not be made.\n' + (e.message || e));
   } finally {
     exporting = false;
-    if (el) renderToolbar();
+    if (el) { renderToolbar(); observeThumbs(); }
   }
 }
 

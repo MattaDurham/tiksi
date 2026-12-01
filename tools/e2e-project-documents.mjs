@@ -52,6 +52,11 @@ try {
   await mkdir(state + '/workspace/history', { recursive: true });
   await writeFile(state + '/workspace/history/synthetic-recovery.tiksi', Buffer.from(bundle));
   await page.reload();
+  await page.locator('[data-new-set]').waitFor();
+  assert.equal(await page.locator('[data-pdoc]').count(), 0);
+  await page.locator('[data-view="products"]').click();
+  await page.getByRole('tab', { name: 'SPEC SHEETS' }).click();
+  await page.reload();
   await page.locator('[data-pdoc="prod-documents:0"]').waitFor();
   // Observe object URLs at their creation without replacing browser popup behavior.
   await page.evaluate(() => {
