@@ -13,9 +13,9 @@ export function productPhoto(record) {
 export function productReference(record, status, glyph = icon('products')) {
   if (!record) return `<p class="empty">${glyph} As drawn · product unidentified</p>`;
   const url = safeUrl(record.purchaseUrl || record.url);
-  const profile = record.trimStock && catalogItem(record.trimStock.split('@')[0]);
+  const profile = (record.trimStock && catalogItem(record.trimStock.split('@')[0])) || record.stockProfile;
   return `<div class="product-reference"><b>${glyph} ${esc([record.brand, record.model].filter(Boolean).join(' ') || record.name)}</b>
-    ${profile ? trimCutaway(profile) : ''}
+    ${profile?.W > 0 && profile?.T > 0 ? trimCutaway(profile) : ''}
     <span>${esc(status || record.confidence || 'Product reference')}</span>
     ${record.supplierImageUrl ? productPhoto({ ...record, imageUrl: record.supplierImageUrl }) : ''}
     ${record.supplierImageUrl && record.imageUrl ? '<small>Site reference</small>' : ''}${productPhoto(record)}
