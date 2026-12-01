@@ -1,3 +1,4 @@
+import { bindComparisonMenu } from './trim-comparison-menu.js';
 import { catalogItem } from './trim-catalog.js';
 import { trimCutaway } from './trim-previews.js';
 import { keepRemoved } from './recovery.js';
@@ -260,6 +261,10 @@ function render() {
   el.querySelector('#prod-cat-clear')?.addEventListener('click', () => { catFilter = ''; render(); });
   el.querySelector('#prod-status').onchange = e => { statusFilter = e.target.value; render(); };
 
+  el.querySelectorAll('[data-edit]').forEach(card => {
+    const record = byId(card.dataset.edit);
+    if (typeof record?.trimStock === 'string') bindComparisonMenu(card, catalogItem(record.trimStock.split('@')[0]));
+  });
   el.querySelectorAll('[data-edit]').forEach(c => c.onclick = e => {
     if (e.target.closest('a, button')) return;
     editingId = c.dataset.edit; draft = null; message = '';

@@ -8,18 +8,28 @@
 // HTML builders and a binder; the viewer passes a context of callbacks (viewer3d.js).
 
 import { productPhoto } from './product-reference.js';
-import { ws, escapeHtml, fmtLen, parseLen, fmtMoney } from './store.js';
+import { activeProperty, ws, escapeHtml, fmtLen, parseLen, fmtMoney } from './store.js';
 import { materialSelectHtml } from './materials.js';
 import { TRIM_STYLES, trimStyle, trimProduct, trimLabel, isField, catalogInOrder } from './trims.js';
 import { CROWN_PRESETS, WAINSCOT_PRESETS, FRAME_PRESETS } from './trim-presets.js';
 import { trimCutaway, trimElevation } from './trim-previews.js';
 import { catalogFor, catalogItem } from './trim-catalog.js';
 import { takesTrim } from './product-drag.js';
+import { comparisonPick, filterCatalogFor } from './trim-comparison-scope.js';
+import { bindComparisonMenu } from './trim-comparison-menu.js';
 import { openProductsFloat } from './products-float.js';
 
 const IN = 0.0254;
 let openMoulding = '';           // the kind of trim whose moulding dropdown is open, kept between redraws
 let focusMoulding = '';          // and whether its list had the keys (stepping with the arrows)
+
+export function openMouldingChoices(style) { openMoulding = style || ''; }
+
+function openTrimCatalog() {
+  const pick = comparisonPick(activeProperty());
+  if (pick) filterCatalogFor(trimProduct(pick.section));
+  openProductsFloat('trim');
+}
 
 function inches(m) { return Math.round(m / IN * 16) / 16; }
 function frac(v) {
@@ -198,6 +208,8 @@ export function trimPanelHtml(ctx) {
   const crownOnly = kinds.size === 1 && kinds.has('crown');
   let html = `<h3>${one ? 'WALL TRIM' : list.length + ' TRIM SECTIONS'}</h3>
     ${one ? `<div class="stat-line"><span>${escapeHtml(trimLabel(one))}</span><b></b></div><div class="stat-line"><span>Face</span><b>${escapeHtml(ctx.faceName(one))}</b></div>` : `<div class="stat-line"><span>${escapeHtml(style ? style.label : 'Several styles')}</span><b>${list.length} selected</b></div>`}
+    <button class="btn" data-tp-catalog>OPEN THE TRIM CATALOG</button>
+    ${mouldingsHtml(ctx)}
     ${p ? productCardHtml(p, { evidence: true }) : ''}
     ${finalHtml(ctx, list.length)}
     ${scopeHtml(ctx)}
@@ -205,8 +217,7 @@ export function trimPanelHtml(ctx) {
     ${stylePickersHtml(ctx)}
     <button class="btn${ctx.editing ? ' primary' : ''}" data-tp-edit title="E. Drag in the view: a rail or the inside of a box moves that height; a box's side resizes every box; the space between boxes is the gap; the space round them the margins.">${ctx.editing ? 'DONE EDITING (E)' : 'EDIT BY DRAGGING (E)'}</button>
     ${ctx.editing ? '<div class="empty" style="margin:6px 0">Drag a rail, or the inside of a box, up or down to move that height line. Drag a box\'s side to make every box narrower or wider: each wall takes as many as fit. Drag the space between two boxes to change the gap, and the space round the boxes to change the margins (Shift keeps gap and margins equal; Alt on a gap moves that one divider). The outline shows every section the drag will change. Right-click a section for more.</div>' : ''}
-    ${one && ctx.boardChanges ? boardChangesHtml(ctx.boardChanges(one)) : ''}
-    ${mouldingsHtml(ctx)}`;
+    ${one && ctx.boardChanges ? boardChangesHtml(ctx.boardChanges(one)) : ''}`;
   if (!crownOnly) {
     const yVal = same(list, t => t.y);
     html += `<div class="field-row">${lenField(fields ? 'Bottom edge' : 'Height to bottom', 'y', yVal)}${fields ? lenField('Field height', 'h', same(list, t => t.h)) : ''}</div>`;
@@ -221,9 +232,6 @@ export function trimPanelHtml(ctx) {
   }
   const mat = same(list, t => t.material || '');
   html += `<div class="field"><label>Finish</label>${materialSelectHtml('trim', mat === undefined ? '' : mat, 'data-tp-mat').replace('(none)', mat === undefined ? '(several)' : 'Trim paint (automatic)')}</div>`;
-  html += `<div class="tp-sub">TRIM CATALOG</div>
-    <div class="empty" style="margin:0 0 6px">Every moulding, board and panel is in PRODUCTS &gt; TRIM CATALOG. Open it floating over the model and drag an entry onto a moulding above, onto this panel, onto trim in the model or onto a wall.</div>
-    <button class="btn" data-tp-catalog>OPEN THE TRIM CATALOG</button>`;
   html += `${one ? '<button class="btn" data-tp-wall>SELECT WALL</button>' : ''}
     ${ctx.finals === list.length ? '' : `<button class="btn" data-tp-final="on" title="Nothing can change ${one ? 'this section' : 'these sections'} (dragging, this panel, the catalog, deleting, a change to the room or project) until UNMARK FINAL.">MARK AS FINAL${one ? '' : ' (' + list.length + ')'}</button>`}
     <button class="btn danger" data-tp-del>DELETE ${one ? 'THIS TRIM' : list.length + ' SECTIONS'}</button>`;
@@ -305,7 +313,7 @@ export function bindTrimPanel(root, ctx) {
   const evenRows = q('[data-even-rows]'); if (evenRows) evenRows.onclick = () => ctx.set(t => { t.heights = null; }, 'even row heights');
   const mat = q('[data-tp-mat]'); if (mat) mat.onchange = () => ctx.set(t => { t.material = mat.value || null; }, 'trim finish', true);
   bindMouldings(root, ctx);
-  const cat = q('[data-tp-catalog]'); if (cat) cat.onclick = () => openProductsFloat('trim');
+  const cat = q('[data-tp-catalog]'); if (cat) cat.onclick = openTrimCatalog;
   // A catalog card dropped anywhere on the panel swaps the selection, as far as the change reaches.
   takesTrim(q('[data-tp-drop]'), id => ctx.swap(id));
   const wallBtn = q('[data-tp-wall]'); if (wallBtn) wallBtn.onclick = () => ctx.selectWall();
@@ -331,6 +339,7 @@ export function boardPanelHtml(ctx) {
   const role = part.dir === 'v' ? 'stile' : across > (p?.W || 0) + 1e-4 ? 'topRail' : 'bottomRail';
   const board = part.kind === 'board' && p?.parts ? catalogItem(p.parts[role]) : p;
   return `<h3>TRIM BOARD</h3>
+    <button class="btn" data-tp-catalog>OPEN THE TRIM CATALOG</button>
     ${board ? productCardHtml(board) : ''}
     <div class="stat-line"><span>${escapeHtml(ctx.name)}${ctx.place ? ` ${ctx.place.n} of ${ctx.place.of}` : ''}</span><b>${escapeHtml(style ? style.label : '')}</b></div>
     <div class="stat-line"><span>Face</span><b>${escapeHtml(ctx.faceName)}</b></div>
@@ -352,6 +361,7 @@ function boardField(label, key, v, off = false) {
   return `<div class="field"><label>${escapeHtml(label)}</label><input type="text" data-tb="${key}" value="${escapeHtml(fmtLen(v))}"${off ? ' disabled title="A moulding is as tall as its profile."' : ''}></div>`;
 }
 export function bindBoardPanel(root, ctx) {
+  root.querySelector('[data-tp-catalog]').onclick = openTrimCatalog;
   const q = s => root.querySelector(s);
   root.querySelectorAll('[data-tb]').forEach(inp => inp.onchange = () => {
     const v = parseLen(inp.value.trim(), 'inches');
@@ -390,6 +400,7 @@ function bindMouldings(root, ctx) {
       if (d.open) { openMoulding = k; all.forEach(o => { if (o !== d) o.open = false; }); centre(); }
       else if (openMoulding === k) openMoulding = '';
     });
+    listEl.querySelectorAll('[data-cat]').forEach(b => bindComparisonMenu(b, catalogItem(b.dataset.cat)));
     listEl.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { openMoulding = ''; ctx.swapStyle(k, b.dataset.cat); });
     listEl.onkeydown = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); d.open = false; d.querySelector('summary').focus(); return; }

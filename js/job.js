@@ -141,7 +141,7 @@ export function setJobSetting(p, key, value) {
 // ---------- the drawn trim of a job ----------
 
 const propOf = root => (root && ws.data.properties.find(x => x.id === root.propertyId)) || null;
-function designFor(prop) {
+export function designFor(prop) {
   const memo = new Map();
   const once = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k); };
   return trimDesign({ prop, projects: ws.data.projects || [], levelOf: w => levelOfWall(prop, w).id,
@@ -169,7 +169,7 @@ export function trimOf(p, include, scenario) {
   let value = null;
   if (sections.length) {
     try {
-      const { pieces, faces } = trimPieces({ prop, projects: ws.data.projects, design: designFor(prop), include: t => t.projectId && ids.has(t.projectId) });
+      const { pieces, faces } = trimPieces({ prop, projects: ws.data.projects, design: designFor(prop), boardSwap: scenario?.boardSwap, include: t => t.projectId && ids.has(t.projectId) });
       if (pieces.length) {
         // Rooms in the order their subprojects are listed, then any other room the trim is in.
         const names = [];

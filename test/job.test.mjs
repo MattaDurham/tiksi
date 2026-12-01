@@ -363,3 +363,33 @@ test('a material alternative equals a proposal with that substitution, leaving t
   assert.notEqual(alternate, base);
   assert.equal(alternate, proposal());
 });
+
+test('board, room and project comparisons use distinct takeoffs across a doorway', async () => {
+  const { comparisonScopes, scopedSections, addScopedOption } = await import('../js/trim-comparison-scope.js');
+  const { prop, root } = setup();
+  const projects = store.ws.data.projects;
+  const t = prop.trims.find(t => t.wallId === 'w');
+  const design = J.designFor(prop), parts = design.layout(t).parts.filter(p => p.kind === 'run');
+  assert.equal(parts.length, 2);
+  const {scopes} = comparisonScopes(prop, projects, t, parts[1].key);
+  const [board, room, project] = scopes;
+  const {catalogItem} = await import('../js/trim-catalog.js');
+  const poplar = catalogItem('hd-hlpo10608x');
+  for (const scope of scopes) {
+    assert.equal(scope.enabled, true);
+    const first = addScopedOption(prop, scope, poplar.id);
+    assert.equal(first.changed, true);
+    assert.equal(addScopedOption(prop, scope, poplar.id).changed, undefined);
+    assert.deepEqual(prop.scopedTrimComparisons[first.key].ids, [t.product, poplar.id]);
+  }
+  assert.equal(Object.keys(prop.scopedTrimComparisons).length,3);
+  assert.deepEqual(scopedSections(prop,projects,board).map(x=>x.id),[t.id]);
+  assert.ok(scopedSections(prop,projects,room).every(x=>x.projectId === t.projectId));
+  assert.ok(scopedSections(prop,projects,room).length > 1);
+  assert.deepEqual(scopedSections(prop,projects,project),prop.trims);
+  const scenario = { property:prop, trims:new Map(), jobs:new Map(), boardSwap:{sectionId:t.id, boardKey:parts[1].key, product:poplar} };
+  const pieces = J.jobOf(root,scenario).trim.inputs.pieces.filter(p=>p.section===t.id);
+  assert.equal(pieces.find(p=>p.boardKey===parts[1].key).product, poplar.id);
+  assert.equal(pieces.find(p=>p.boardKey===parts[0].key).product, t.product);
+  assert.ok(J.jobOf(root).trim.inputs.pieces.every(p=>p.product!==poplar.id));
+});

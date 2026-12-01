@@ -291,7 +291,7 @@ try {
   // The dropdown shows the rail's moulding drawn to size and opens into every chair rail so drawn.
   const mould = page.locator('.inspector [data-mould="chair-rail"]');
   assert.equal(await mould.locator('summary svg.tp-prof').count(), 1, 'the closed dropdown shows the moulding\'s section');
-  await mould.locator('summary').click();
+  if (!await mould.evaluate(d => d.open)) await mould.locator('summary').click();
   const options = await page.locator('.inspector [data-mould="chair-rail"] [data-cat]').evaluateAll(list => list.map(b => b.dataset.cat));
   assert.ok(options.length >= 2, 'the dropdown lists the catalog\'s chair rails');
   assert.equal(await page.locator('.inspector [data-mould="chair-rail"] [data-cat] svg.tp-prof').count(), options.length, 'every entry is drawn');
@@ -540,6 +540,62 @@ try {
   if (shots) await cut.screenshot({ path: shots + '/10-dimensioned-cutaway.png' });
   await shot('09-crown-cutaway');
   ok('crown can be added and swapped by style, with the installed dimensions on the cutaway');
+
+  // Click a baseboard, shortlist from the floated catalog, then open the priced sheet.
+  await page.evaluate(() => {
+    const store = window.testStore, p = store.activeProperty();
+    store.ws.data.projects.push({ id: 'base-job', name: 'Baseboards', propertyId: p.id, selected: true, items: [] });
+    const source = p.trims.find(t => t.id === 'base-living-w').product;
+    for (const t of p.trims.filter(t => t.style === 'baseboard')) {
+      t.projectId = 'base-job'; t.product = source;
+    }
+    store.touch();
+    document.querySelector('[data-view-tab="v-south"]').click();
+  });
+  await idle(); await page.waitForTimeout(700);
+  const base = await page.evaluate(() => window.testStore.activeProperty().trims.find(t => t.style === 'baseboard' && t.wallId === 's1').id);
+  const pos = await at(base, 2.5, .045);
+  await page.mouse.click(pos.x, pos.y);
+  await page.locator('.inspector [data-tp-catalog]').click();
+  const current = (await trim(base)).product;
+  const alternative = page.locator('.pf-win .tc-card[data-id="hd-hlpo10608x"]');
+  for (const kind of ['board', 'room', 'project']) {
+    await alternative.click({ button: 'right' });
+    await page.locator('.tc-compare-menu [data-add-comparison]').click();
+    await page.locator('.tc-compare-menu [data-compare-scope="'+kind+'"]').click();
+    await page.getByText('Added as Option B.',{exact:true}).waitFor();
+    if (kind !== 'project') await page.getByRole('button',{name:'Keep browsing'}).click();
+  }
+  assert.equal((await trim(base)).product, current);
+  await page.locator('.tc-compare-menu a').click();
+  await page.locator('.to-sheet section').nth(1).waitFor();
+  assert.match(await page.locator('.to-sheet header').innerText(), /Entire project.*Baseboards/);
+  assert.equal(await page.locator('.to-price strong').allTextContents().then(v => v.every(x=>x.startsWith('$'))), true);
+  const amount = () => page.locator('.to-view .to-price strong').allTextContents();
+  const baseline = (await amount())[0];
+  const selector = page.locator('[data-source]');
+  const comparisons = await selector.locator('option').evaluateAll(opts => opts.filter(o => o.value.startsWith('[')).map(o => o.value));
+  assert.equal(comparisons.length, 3);
+  const prices = [];
+  for (const value of comparisons) {
+    await selector.selectOption(value);
+    const [a,b] = await amount();
+    assert.equal(a, baseline);
+    assert.match(b, /^\$/);
+    prices.push(b);
+  }
+  assert.ok(new Set(prices).size > 1, 'scope affects the project total');
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.locator('[data-print]').click();
+  assert.equal(await page.locator('#print-root .to-sheet section').count(), 2);
+  assert.equal(await page.locator('[data-print]').isEnabled(), true);
+  await saved(); await page.reload();
+  await page.locator('.to-sheet section').nth(1).waitFor();
+  assert.match(await page.locator('.to-sheet header').innerText(), /Entire project/);
+  await page.goto('http://127.0.0.1:' + port + '/#/trim-options');
+  await page.locator('.to-view [data-source]').waitFor();
+  assert.match(await page.locator('.to-view .to-sheet header').innerText(), /Baseboard/);
+  ok('model pick to catalog to scoped comparison, prices, printing, saved deep link and ordinary entry');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('trim design: all checks passed');
