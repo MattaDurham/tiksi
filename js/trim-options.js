@@ -78,7 +78,7 @@ function render() {
   const prop = activeProperty(), projects = propertyProjects(), runs = targets(prop, projects);
   const sources = [...new Set(runs.map(t => trimProduct(t).id))].map(catalogItem).sort((a,b) => Number(rails.has(b.style)) - Number(rails.has(a.style)));
   const saved = Object.entries(prop?.scopedTrimComparisons || {}).filter(([,c]) => c?.scope && catalogItem(c.scope.sourceId));
-  const entry = saved.find(([k]) => k === comparisonId) || (!sources.length && saved[0]);
+  const entry = saved.find(([k]) => k === comparisonId) ?? (sources.length ? undefined : saved[0]);
   const scope = entry?.[1].scope;
   const key = entry?.[0] || '';
   const source = (scope && catalogItem(scope.sourceId)) || sources.find(p => p.id === sourceId) || sources[0];

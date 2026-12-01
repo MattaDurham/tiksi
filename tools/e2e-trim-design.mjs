@@ -592,7 +592,10 @@ try {
   await saved(); await page.reload();
   await page.locator('.to-sheet section').nth(1).waitFor();
   assert.match(await page.locator('.to-sheet header').innerText(), /Entire project/);
-  ok('model pick to catalog to scoped comparison, prices and saved deep link');
+  await page.goto('http://127.0.0.1:' + port + '/#/trim-options');
+  await page.locator('.to-view [data-source]').waitFor();
+  assert.match(await page.locator('.to-view .to-sheet header').innerText(), /Baseboard/);
+  ok('model pick to catalog to scoped comparison, prices, printing, saved deep link and ordinary entry');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('trim design: all checks passed');
