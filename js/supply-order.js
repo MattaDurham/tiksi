@@ -8,5 +8,9 @@ export function allocateSupply(row, stock) {
   const minimum = row.counted > Math.ceil(need - 1e-9) ? row.counted : need;
   const packages = row.packagesSet ? Math.ceil(row.packages) : Math.max(0, Math.ceil(minimum - available - 1e-9));
   stock.set(key, Math.max(0, available + packages - need));
-  return { ...row, carried: used, demand: need, packages, ext: packages * row.price };
+  const tiers = Array.isArray(row.priceTiers) && row.priceSourceUrl && !row.priceSet
+    ? row.priceTiers.filter(t => Number.isFinite(t?.price) && t.price > 0 &&
+        packages >= (t.minQty ?? 1) && (t.maxQty == null || packages <= t.maxQty)) : [];
+  const price = tiers.length === 1 ? tiers[0].price : row.price;
+  return { ...row, carried: used, demand: need, packages, price, ext: packages * price };
 }
