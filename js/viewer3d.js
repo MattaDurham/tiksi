@@ -21,6 +21,7 @@ import { lightingSettings, normalizeLighting, lampLevel, kelvinToRgb, matchingPr
 import { classifyFixture, groupFixtures, polygonArea, roomLumens, candela, fixtureSummary, FIXTURE_LABELS, DOWNLIGHT_HALF_ANGLE } from './fixture-lights.js';
 import * as THREE from 'three';
 import { elementReference, productReference } from './product-reference.js';
+import { panelChoices, panelChoicesHtml, choosePanel } from './panel-choices.js';
 import { componentCardHtml, modelPanelHtml, bindModelPanel, partComponentName } from './model-panel.js';
 import { beginGeometryEdit, restoreGeometryEdit, revertGeometryEdit, endGeometryHold } from './edit-history.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -6074,6 +6075,24 @@ function renderInspector() {
   renderObjects();
   if (!inspEl || tool === 'pin' || tool === 'paint' || match) return;
   addProjectBlock();
+  if (picked.length <= 1 && (selection?.kind === 'scan' || selection?.kind === 'trim')) {
+    const projectId = selection.kind === 'scan'
+      ? prop.scans.find(s => s.id === selection.id)?.projectId : trimById(selection.id)?.projectId;
+    const projects = propertyProjects();
+    const choices = panelChoices(projects, projectId);
+    if (choices && !clientMode) {
+      inspEl.insertAdjacentHTML('afterbegin', panelChoicesHtml(choices, ws.data.products));
+      const picker = inspEl.querySelector('.model-panel-options');
+      for (const button of picker.querySelectorAll('[data-panel-option]')) button.onclick = () => {
+        const target = choosePanel(projects, projectId, button.dataset.panelOption, picker.querySelector('select').value === 'room');
+        if (!target) return toast('This panel option has no matching room setup.', 'warn');
+        touch();
+        const scan = prop.scans.find(s => s.projectId === target.id);
+        const trim = prop.trims?.find(t => t.projectId === target.id);
+        setSelection(scan ? { kind: 'scan', id: scan.id } : trim ? { kind: 'trim', id: trim.id } : null);
+      };
+    }
+  }
   // One object of a model, and several objects, draw their own tag line (object-panel.js).
   if (!selection || picked.length > 1 || selectedModelObject() || selection.kind === 'face' || selection.board) return;
   const sec = document.createElement('div');
