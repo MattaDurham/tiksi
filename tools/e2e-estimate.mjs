@@ -176,7 +176,8 @@ try {
     lines.includes('Supplies') && lines.some(s => s.startsWith('Discount ')) && lines.some(s => s.startsWith('Tax ')) && lines.at(-1) === 'Total',
     `the price separates materials, supplies, gross labor, discount and tax (${lines.join(', ')})`);
   for (const [col, expected] of [['materials', jx.materials], ['supplies', jx.consumables], ['labor', jx.labor - jx.discount]]) {
-    check(await page.locator(`.es-rooms tfoot td[data-d="cell:*|${col}"]`).textContent() === await money(expected),
+    const displayed = await page.locator(`.es-rooms tfoot td[data-d="cell:*|${col}"]`).textContent();
+    check(displayed === "$" + Math.round(expected).toLocaleString("en-US"),
       `the rooms table shows the disjoint ${col} amount`);
   }
   const firstRoom = await page.locator('.es-rooms tr.es-room').first().getAttribute('data-room');
