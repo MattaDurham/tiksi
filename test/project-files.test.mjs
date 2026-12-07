@@ -119,5 +119,49 @@ let malformed = false;
 try { mergeWorkspace({ properties: [{ id: 'bad', walls: 'not a list' }] }); } catch (e) { malformed = true; }
 check(malformed && JSON.stringify(ws.data) === unchanged, 'malformed project rejected before workspace mutation');
 
+// Two older project files made independently used the same board ID for their local store price.
+ws.data = emptyWorkspace();
+const boardId = 'prod-synthetic-board-96', stock = 'synthetic-board@96';
+function boardFile(name, price) {
+  const prop = store.propertyTemplate(name), id = prop.id;
+  const project = {id:'job-' + id, propertyId:id, name:'Trim', selected:true, panelProductIds:[boardId],
+    job:{supplies:{price:{[boardId]:price}}}, items:[{id:'item-' + id, name:'Install', productId:boardId}]};
+  return {properties:[prop], projects:[project], products:[{id:boardId, trimStock:stock, propertyIds:[id], price}]};
+}
+const first = boardFile('First property', 9), second = boardFile('Second property', 14);
+const signed = {version:1, purchases:[{productId:boardId, price:14}]};
+second.properties[0].proposalBaseline = {kind:'sent', documentId:'sent-doc', snapshot:signed};
+second.properties[0].proposalSentHistory = [{kind:'sent', documentId:'previous-doc', snapshot:signed}];
+second.properties[0].docSets = [{id:'set', revisions:[{n:1,documentId:'sent-doc',proposalSnapshot:signed}]}];
+const firstId = first.properties[0].id, secondId = second.properties[0].id;
+mergeWorkspace(first, {fromFile:true});
+mergeWorkspace(second, {fromFile:true});
+const firstStock = () => projectSlice(firstId).products.find(p => p.trimStock === stock);
+const secondStock = () => projectSlice(secondId).products.find(p => p.trimStock === stock);
+const secondBoardId = secondStock()?.id;
+check(firstStock()?.id === boardId && firstStock()?.price === 9 && secondBoardId !== boardId && secondStock()?.price === 14,
+  'both properties keep their own product identity and price');
+const importedJob = projectSlice(secondId).projects[0];
+check(importedJob.items[0].productId === secondBoardId && importedJob.panelProductIds[0] === secondBoardId
+  && importedJob.job.supplies.price[secondBoardId] === 14 && !(boardId in importedJob.job.supplies.price),
+  'solo references, lists and keyed purchases follow the imported product');
+check(second.projects[0].items[0].productId === boardId, 'import leaves original file records intact');
+const restored = projectSlice(secondId).properties[0];
+check([restored.proposalBaseline.snapshot, restored.proposalSentHistory[0].snapshot, restored.docSets[0].revisions[0].proposalSnapshot]
+  .every(snapshot => JSON.stringify(snapshot) === JSON.stringify(signed)),
+  'signed proposal snapshots retain their exact record IDs and prices while live references remap');
+second.products[0].price = 19;
+mergeWorkspace(second, {fromFile:true});
+first.products[0].price = 11;
+mergeWorkspace(first, {fromFile:true});
+check(ws.data.products.length === 2 && firstStock()?.price === 11 && secondStock()?.price === 19 && secondStock()?.id === secondBoardId,
+  'reopening either project updates its own registered price and keeps all existing links');
+const globalFile = {properties:[], products:[{id:'global-stock',trimStock:'global@96',price:5}]};
+mergeWorkspace(globalFile);
+globalFile.products[0].price = 8;
+mergeWorkspace(globalFile);
+check(ws.data.products.filter(p => p.id === 'global-stock').length === 1 && ws.data.products.find(p => p.id === 'global-stock').price === 8,
+  'unassigned catalog prices continue to update by ID');
+
 console.log(failed ? failed + ' check(s) failed' : 'all checks passed');
 process.exit(failed ? 1 : 0);

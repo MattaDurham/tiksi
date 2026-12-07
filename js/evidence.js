@@ -33,11 +33,19 @@ export function productEvidence(p) {
     ...(p.proposedProduct && typeof p.proposedProduct === 'object' ? { proposedProduct: structuredClone(p.proposedProduct) } : {}) };
 }
 
+// These historical inputs belong to the issued PDF. Their IDs are opaque to the live registry.
+export function isProposalSnapshotField(record, key) {
+  return key === 'proposalSnapshot' || (key === 'snapshot' && record.kind === 'sent');
+}
+
 // Reference closure follows links, rather than assuming a product belongs only to a scope.
 export function referencedProductIds(value, ids = new Set()) {
   if (!value || typeof value !== 'object') return ids;
   if (typeof value.productId === 'string') ids.add(value.productId);
-  for (const child of Object.values(value)) if (child && typeof child === 'object') referencedProductIds(child, ids);
+  for (const [key, child] of Object.entries(value)) {
+    if (isProposalSnapshotField(value, key)) continue;
+    if (child && typeof child === 'object') referencedProductIds(child, ids);
+  }
   return ids;
 }
 

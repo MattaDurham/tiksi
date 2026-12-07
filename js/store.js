@@ -1,4 +1,4 @@
-import { referencedProductIds } from './evidence.js';
+import { isProposalSnapshotField, referencedProductIds } from './evidence.js';
 // tiksi store: workspace state, persistence, units, shared helpers.
 // All lengths are stored in meters, money in USD, dates as ISO strings.
 
@@ -763,6 +763,7 @@ function remapIds(node, renamed, rekeyProducts = false) {
     }
   } else if (node && typeof node === 'object') {
     for (const [key, v] of Object.entries(node)) {
+      if (isProposalSnapshotField(node, key)) continue;
       const k = rekeyProducts && renamed.has(key) ? renamed.get(key) : key;
       if (k !== key) { delete node[key]; node[k] = v; }
       if (typeof v === 'string') {
