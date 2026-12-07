@@ -22,7 +22,7 @@ import { trimDesign } from './trim-design.js';
 import { trimPieces, estimateTrim } from './trim-estimate.js';
 import { cpm } from './program.js';
 import { distributePurchase } from './task-purchases.js';
-import { allocateSupply } from './supply-order.js';
+import { allocateSupply, purchaseEvidence } from './supply-order.js';
 import { ESTIMATE_DATA } from './estimate-data.js';
 import { boardPrices } from './job-products.js';
 
@@ -371,7 +371,8 @@ function jobSupplyOrder(root, trim, tree, scenario) {
     for (const row of supplyRows(prior, draw, selected).rows) allocateSupply(row, stock);
   }
   const { rows, removed } = supplyRows(root, trim, tree);
-  return { rows: rows.map(x => allocateSupply(x, stock)), removed };
+  const evidence = root.job?.supplyPriceEvidence || {};
+  return { rows: rows.map(row => purchaseEvidence(allocateSupply(row, stock), evidence[row.id])), removed };
 }
 
 // The whole job. Rooms: [{ key, name, project, trim: [estimate rooms], items, materials, supplies,
