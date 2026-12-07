@@ -14,12 +14,17 @@ import { selectedJobGroups, jobAmounts, trimForBook } from './job.js';
 import { programSchedule, workday, wholeDays } from './program.js';
 import { trimPackageHtml } from './trim-package-doc.js';
 import { trimStyle } from './trims.js';
+import { shoppingDocument, shoppingRows } from './shopping-document.js';
+import { stockCutDocument } from './stock-cut-document.js';
+import { scopeTakeoffDocument, missingProductNotice } from './scope-takeoff-document.js';
 import { printSheet } from './print-sheet.js';
 import { icon } from './icons.js';
 
 const esc = escapeHtml;
 const DOCS = [
   ['summary', 'Summary', 'Materials, hours and labor by room and project'],
+  ['shopping', 'Shopping list', 'Whole boards, sheets and supply packages to purchase'],
+  ['cuts', 'Cut list', 'Cut marks, dimensions and offcuts for each stock board or sheet'],
   ['package', 'Trim package', 'Buy list, every wall with its boards, cut lists, the installer bid form and the price build-up'],
   ['proposal', 'Proposal', 'Combined scope, price, dates and signature'],
 ];
@@ -32,6 +37,8 @@ let el = null, off = null, timer = null, docId = 'summary';
 
 export function mount(root) {
   el = root;
+  const wanted = new URLSearchParams(location.hash.split('?')[1]).get('doc');
+  if (DOCS.some(([id]) => id === wanted)) docId = wanted;
   off = onChange(() => { clearTimeout(timer); timer = setTimeout(() => { if (el && !el.querySelector('.jd-side :focus')) render(); else paper(); }, 200); });
   render();
 }
@@ -80,15 +87,24 @@ function currentSelection() {
 function docHtml(selection, prop, options) {
   if (docId === 'proposal') return proposalHtml(selection, prop);
   if (docId === 'summary') return summaryHtml(selection, prop, options);
+  const notice = missingProductNotice(selection.groups, ws.data.products || []);
+  if (docId === 'shopping') {
+    return shoppingDocument(shoppingRows(selection.groups, job => trimForBook(job.root, p => p.selected)), notice);
+  }
+  if (docId === 'cuts') {
+    const query = new URLSearchParams(location.hash.split('?')[1]);
+    return stockCutDocument(selection.groups, ws.data.products || [], { projectId: query.get('project'), supplyId: query.get('supply') });
+  }
   const books = selection.groups.flatMap(job => {
     const t = trimForBook(job.root, p => p.selected);
-    return t ? [trimPackageHtml(t, { title: prop ? prop.name : job.root.name, propertyName: prop ? prop.name : '',
+    const book = t ? trimPackageHtml(t, { title: prop ? prop.name : job.root.name, propertyName: prop ? prop.name : '',
       date: isoToday(), design: job.root.name, status: 'For review: check lengths on site before ordering',
-      business: ws.data.settings.business || null, pricesSeen: '' })] : [];
+      business: ws.data.settings.business || null, pricesSeen: '' }) : null;
+    return [book, scopeTakeoffDocument(job, ws.data.products || [])].filter(Boolean);
   });
   if (!books.length) return { html: '<p class="note">The selected projects have no drawn trim.</p>', css: '' };
-  return { html: books.map(b => b.html).join('<div class="jd-book-break"></div>'),
-    css: books[0].css + '@media print { .jd-book-break { break-before: page; } }' };
+  return { html: notice + books.map(b => b.html).join('<div class="jd-book-break"></div>'),
+    css: [...new Set(books.map(b => b.css))].join('\n') + '@media print { .jd-book-break { break-before: page; } }' };
 }
 
 function selectionList(selected) {
@@ -122,7 +138,7 @@ function render() {
       ${f('prop', 'included', 'Included', T.included, 'textarea')}${f('prop', 'excluded', 'Not included', T.excluded, 'textarea')}` : ''}
     </aside></div>`;
   paper();
-  el.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { docId = b.dataset.doc; render(); });
+  el.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { docId = b.dataset.doc; history.replaceState(null, '', '#/documents?job&doc=' + docId); render(); });
   el.querySelector('[data-print]').onclick = () => { const chosen = currentSelection(); if (!chosen) return render(); const d = docHtml(chosen, activeProperty(), { print: true }); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
   el.querySelectorAll('[data-biz]').forEach(i => i.onchange = () => { ws.data.settings.business = { ...(ws.data.settings.business || {}), [i.dataset.biz]: i.value.trim() }; touch(); paper(); });
   el.querySelectorAll('[data-prop]').forEach(i => i.onchange = () => {
@@ -162,6 +178,8 @@ function workWords(job, room, includeUnpriced = false) {
   return lines;
 }
 export function proposalHtml(job, prop) {
+  const notice = missingProductNotice(job.groups || [job], ws.data.products || []);
+  if (notice) return { html: notice + '<p>A fixed-price proposal requires a price for each required product.</p>', css: '' };
   const root = job.root, T = termsOf(root), B = ws.data.settings.business || {};
   const start = job.origin || root.startDate || ws.data.settings.programStart || '';
   const days = job.schedule.days, price = Math.round(job.price.likely * 100) / 100;
@@ -176,7 +194,7 @@ export function proposalHtml(job, prop) {
   const deposit = Math.round(price * T.deposit * 100) / 100;
   const amount = job.groups ? cents : fmtMoney;
   const html = `<div class="pp"><section class="pp-page">
-    <header class="pp-head"><div><b>${esc(B.name || 'Your business name')}</b>${[B.address, B.phone, B.email, B.license ? 'License ' + B.license : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div>
+    <header class="pp-head"><div><b>${esc(B.name || '')}</b>${[B.address, B.phone, B.email, B.license ? 'License ' + B.license : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div>
       <div class="pp-r"><span class="pp-kind">Proposal</span><b>${esc(root.name || 'Project')}</b><span>${esc(prop ? prop.name || '' : '')}</span><span>${esc(fmtDate(isoToday()))}</span></div></header>
     <p class="pp-lede">${T.client ? 'For ' + esc(T.client) + '. ' : ''}We propose to do the work below for <b>${amount(price)}</b>${days ? `, in ${plural(days, 'working day')}${start ? `, ${esc(fmtDate(workday(start, 0)))} to ${esc(fmtDate(workday(start, days - 1)))}` : ''}` : ''}.</p>
     ${job.groups?.length > 1 ? `<p class="pp-sm">Selected projects: ${job.groups.map(j => esc(j.root.name)).join(', ')}</p>` : ''}
@@ -209,6 +227,7 @@ export function summaryHtml(job, prop, { print = false } = {}) {
       + `<td class="r">${money(part?.labor.likely)}</td>`;
   };
   const hoursTitle = i => i === 0 ? 'Hours' : 'Additional hours';
+  const notice = missingProductNotice(groups, ws.data.products || []);
   const comparison = [];
   for (let first = 0; first < groups.length; first += 3) {
     const slice = groups.slice(first, first + 3);
@@ -224,7 +243,7 @@ export function summaryHtml(job, prop, { print = false } = {}) {
       <thead>
       ${groups.length > 1 ? `<tr><th rowspan="2" scope="col">Room</th>${slice.map(g => `<th class="sm-group sm-col-start" scope="colgroup" colspan="${groupColumns}">${esc(g.root.name)}</th>`).join('')}${withTotal ? '<th class="r sm-room-total" rowspan="2" scope="col">Room total</th>' : ''}</tr>` : ''}
       <tr>${groups.length === 1 ? '<th scope="col">Room</th>' : ''}${slice.map((_, i) =>
-        `<th class="r sm-col-start" scope="col">Materials</th>${print ? '' : `<th class="r" scope="col">${hoursTitle(first + i)}</th>`}<th class="r" scope="col">Labor</th>`).join('')}</tr>
+        `<th class="r sm-col-start" scope="col">Materials and supplies</th>${print ? '' : `<th class="r" scope="col">${hoursTitle(first + i)}</th>`}<th class="r" scope="col">Labor</th>`).join('')}</tr>
       </thead><tbody>${subtotal}</tbody>
       <tfoot><tr><th scope="row">Project subtotal</th>${slice.map(cells).join('')}${withTotal ? `<td class="r sm-room-total">${cents(job.price.likely)}</td>` : ''}</tr></tfoot></table>`);
   }
@@ -232,17 +251,17 @@ export function summaryHtml(job, prop, { print = false } = {}) {
   const date = new Date(isoToday() + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const html = `<div class="sm${print ? ' sm-print' : ''}"><section class="sm-page">
     ${B.name ? `<div class="sm-biz">${esc(B.name)}</div>` : ''}<div class="sm-k">${esc(prop ? prop.name || '' : '')}</div><h1>${esc(print && groups.length > 1 ? 'Combined estimate' : root.name || 'Estimate')}</h1><div class="sm-sub">${print ? '' : 'Estimate · '}${esc(date)}</div>
-    ${comparison.join('')}
+    ${notice}${comparison.join('')}
     ${groups.length > 1 ? `<p class="sm-note sm-hours-note">${print ? '' : 'Additional hours are the estimated labor for each project shown beside the first. '}Labor is shown before discount. Room totals include discount and tax.</p>` : ''}
     <h2>Summary</h2>
     <table class="sm-t sm-sum"><tbody>
-      ${line('Materials', job.materials)}${print ? '' : `<tr><td>Labor hours</td><td class="r">${displayHours(job.hours.likely)}</td></tr>`}${line('Labor before discount', job.labor.likely)}
+      ${line('Materials', job.materials - (job.consumables || 0))}${line('Supplies', job.consumables || 0)}${print ? '' : `<tr><td>Labor hours</td><td class="r">${displayHours(job.hours.likely)}</td></tr>`}${line('Labor before discount', job.labor.likely)}
       ${job.itemCost.likely ? line('Other work', job.itemCost.likely) : ''}
       ${job.contingency.likely ? line(standalone || groups.every(g => g.settings.contingency === s.contingency) ? `Contingency (${pctOf(s.contingency)})` : 'Contingency', job.contingency.likely) : ''}
       ${job.markup.likely ? line(standalone || groups.every(g => g.settings.markup === s.markup) ? `Overhead and profit (${pctOf(s.markup)})` : 'Overhead and profit', job.markup.likely) : ''}
       ${job.discount.likely ? line(standalone || groups.every(g => g.settings.discount === s.discount) ? `Discount (${pctOf(s.discount)} off labor)` : 'Discount', -job.discount.likely) : ''}
       ${line(groups.every(g => g.settings.taxRate === s.taxRate) ? `Tax (${pctOf(s.taxRate)} on materials)` : 'Tax on materials', job.tax)}
-      ${line('Total', job.price.likely, 'tot')}</tbody></table>
+      ${line(notice ? 'Subtotal of priced work' : 'Total', job.price.likely, 'tot')}</tbody></table>
     ${scheduleHtml(job)}
     <p class="sm-note">${print ? 'Labor uses each project’s rate.' : "Labor uses each project's hours and rate."}${groups.every(g => g.settings.laborRate === s.laborRate) ? ' The rate is ' + cents(s.laborRate).replace(/\.00$/, '') + ' per hour.' : ''}${items ? ' Other work carries an installed price.' : ''}</p>
   </section></div>`;

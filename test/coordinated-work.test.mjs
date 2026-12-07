@@ -41,3 +41,25 @@ test('one installer fills drying time in a second room and counts the weekend to
   }
   assert.ok(s.timeline.at(-1).critical);
 });
+
+test('installation follows room-specific work order across projects, preserving one crew and finish phases', () => {
+  const settings = {hoursPerDay:8, recoatHours:16, touchDryHours:6, primerDryHours:.75, fillDryHours:2};
+  const room = {id:'hall', name:'Hall', roomId:'hall'};
+  const stage = (id, installOrder, installName, phaseShares = [0,0,1]) => ({
+    id, name:id, kind:'item', project:room, room, hours:2, item:{installOrder, installName, phaseShares}
+  });
+  const plans = [
+    {p:{id:'rail', job:{installOrder:50}}, items:[
+      stage('cap',60,'Fasten cap',[0,0,.5,0,.25,.25]),
+      stage('base',undefined,'Fit base'), stage('shop',10,'Shop prime')
+    ]},
+    {p:{id:'panel'}, items:[stage('field',30,'Fit panels'),stage('back',20,'Fasten backing')]}
+  ];
+  const work = roomSequence(plans, '2026-12-08', settings).timeline;
+  assert.deepEqual(work.filter(t => t.row.phase === 2).map(t => t.row.name),
+    ['Shop prime', 'Fasten backing', 'Fit panels', 'Fit base', 'Fasten cap']);
+  assert.equal(work[0].es, 0);
+  assert.ok(work.every((t,i) => !i || t.es + 1e-8 >= work[i-1].ef));
+  assert.ok(Math.abs(work.reduce((n,t)=>n+t.row.hours,0) - 10) < 1e-8);
+  assert.ok(work.at(-1).row.phase === 6);
+});

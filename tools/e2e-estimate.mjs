@@ -37,7 +37,7 @@ const job = () => page.evaluate(async () => {
   const j = (await import('/js/job.js')).jobOf((await import('/js/store.js')).projectById('p-trim'));
   const cents = '$' + j.price.likely.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return { price: j.price.likely, cost: j.cost.likely, covered: j.covered.length, hours: j.hours.likely, pieces: j.rooms.reduce((n, r) => n + r.pieces, 0), days: j.schedule.days,
-    discount: j.discount.likely, tax: j.tax, before: j.cost.likely + j.contingency.likely + j.markup.likely, labor: j.labor.likely, cents, supplies: j.supplies };
+    materials: j.materials - j.consumables, consumables: j.consumables, discount: j.discount.likely, tax: j.tax, before: j.cost.likely + j.contingency.likely + j.markup.likely, labor: j.labor.likely, cents, supplies: j.supplies };
 });
 const money = v => page.evaluate(v => import('/js/store.js').then(s => s.fmtMoney(v)), v);
 
@@ -171,18 +171,25 @@ try {
   await until(async () => (await job()).discount > 0, 'the discount');
   const jx = await job();
   check(Math.abs(jx.price - (jx.before - jx.discount + jx.tax)) < 0.01 && Math.abs(jx.discount - jx.labor / 2) < 0.01, 'a 50% discount comes off the labor only');
-  const lines = (await page.locator('.es-build tr td:first-child').allTextContents()).map(t => t.trim().split(/\s/)[0]).filter(w => !['Contingency', 'Scope'].includes(w)).join();
-  check(await page.locator('.es-build thead').count() === 0 && lines === 'Materials,Labor,Discount,Tax,Total', `the price is one column: materials, labor, discount, tax, total (${lines})`);
+  const lines = await page.locator('.es-build tr td:first-child').evaluateAll(cells => cells.map(td => td.firstChild.textContent.trim()));
+  check(await page.locator('.es-build thead').count() === 0 && lines.includes('Materials') && lines.includes('Gross labor') &&
+    lines.includes('Supplies') && lines.some(s => s.startsWith('Discount ')) && lines.some(s => s.startsWith('Tax ')) && lines.at(-1) === 'Total',
+    `the price separates materials, supplies, gross labor, discount and tax (${lines.join(', ')})`);
+  for (const [col, expected] of [['materials', jx.materials], ['supplies', jx.consumables], ['labor', jx.labor - jx.discount]]) {
+    const displayed = await page.locator(`.es-rooms tfoot td[data-d="cell:*|${col}"]`).textContent();
+    check(displayed === "$" + Math.round(expected).toLocaleString("en-US"),
+      `the rooms table shows the disjoint ${col} amount`);
+  }
   const firstRoom = await page.locator('.es-rooms tr.es-room').first().getAttribute('data-room');
   await page.click(`td[data-d="cell:${firstRoom}|supplies"]`);
-  await until(async () => /share by feet of trim/.test(await page.locator('#es-dbody').textContent()), 'a room\'s supplies');
-  await page.click('#es-dbody a[data-d="supplies:all"]');
-  await until(async () => (await page.locator('#es-dbody a[data-d^="supply:"]').count()) > 3, 'the supplies list');
+  await until(async () => /in consumable supplies/.test(await page.locator('#es-dbody').textContent()), 'room consumables');
+  check(await page.locator('#es-dbody a[href="#/documents?job&doc=shopping"]').count() === 1,
+    'the room supply breakdown links to the shopping document');
   await page.locator('#es-dbody a[data-d^="supply:"]').first().click();
   await until(async () => /How many/.test(await page.locator('#es-dbody').textContent()), 'one supply');
   await page.locator('#es-dbody a[data-d^="measure:"]').first().click();
   await until(async () => /Counted from the drawing/.test(await page.locator('#es-dbody').textContent()), 'its measure');
-  check(true, 'a room\'s supplies open the list, a product, and the measure of the drawing it is counted from');
+  check(true, 'a room opens its allocated supply, product and measured demand');
   for (const col of ['lf', 'pieces', 'boards', 'hours', 'labor', 'days', 'price']) {
     await page.click(`td[data-d="cell:${firstRoom}|${col}"]`);
     await until(async () => (await page.locator('#es-dbody .d-title').count()) === 1 && (await page.locator('#es-crumb').textContent()) !== 'Details', col);

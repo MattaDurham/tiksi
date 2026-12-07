@@ -36,7 +36,17 @@ function roomTasks(plans) {
     const key = row.project.roomId || row.project.id;
     if (!rooms.has(key)) rooms.set(key, { key, name: row.room?.name || row.project.name, parts: phases.map(() => []) });
     const parts = rooms.get(key).parts;
-    const put = (i, hours) => { if (hours > 0) parts[i].push({ plan, row, hours }); };
+    const put = (i, hours) => {
+      if (!(hours > 0)) return;
+      const step = { plan, row, hours };
+      const order = row.item?.installOrder ?? plan.p.job?.installOrder;
+      if (i === 2 && Number.isFinite(order)) {
+        step.installOrder = order;
+        step.installName = row.item?.installName || plan.p.job?.installName ||
+          (row.kind === 'trim' ? phases[i] : row.name);
+      }
+      parts[i].push(step);
+    };
     const add = (i, hours) => {
       if (i === 4) { put(4, hours * .1); put(5, hours * .9); }
       else if (i === 5) put(6, hours);
@@ -52,8 +62,11 @@ function roomTasks(plans) {
       row.item.phaseShares.forEach((share, i) => { if (i < phases.length) add(i, row.hours * share); });
     } else add(2, row.hours ?? row.durationDays * 8);
   }
-  return [...rooms.values()].map(r => ({ ...r, steps: r.parts.flatMap((pieces, phase) =>
-    pieces.map(p => ({ ...p, phase }))) }));
+  return [...rooms.values()].map(r => {
+    // Cross-project fit order belongs to the room. Setup, coating and drying keep their phase gates.
+    r.parts[2].sort((a, b) => (a.installOrder ?? Infinity) - (b.installOrder ?? Infinity));
+    return { ...r, steps: r.parts.flatMap((pieces, phase) => pieces.map(p => ({ ...p, phase }))) };
+  });
 }
 
 function run(order, cal, hours, waits, stageBoth, batchLast) {
@@ -156,13 +169,13 @@ export function roomSequence(plans, start, options) {
   const batches = [];
   for (const seg of best.segments) {
     const prev = batches.at(-1);
-    if (prev && prev.phase === seg.phase && Math.abs(prev.slack - seg.slack) < EPS && prev.row.project.id === seg.row.project.id && Math.abs(prev.ef - seg.es) < EPS) {
+    if (prev && (prev.row === seg.row || (prev.installOrder == null && seg.installOrder == null)) && prev.phase === seg.phase && Math.abs(prev.slack - seg.slack) < EPS && prev.row.project.id === seg.row.project.id && Math.abs(prev.ef - seg.es) < EPS) {
       prev.ef = seg.ef; prev.hours += seg.hours;
     } else batches.push({ ...seg });
   }
   for (const [i, seg] of batches.entries()) {
     const plan = grouped[plans.indexOf(seg.plan)], id = 'phase-' + i;
-    const row = { ...seg.row, id, kind: 'phase', name: seg.bench ? 'First coat on primed stock at the workbench' : phases[seg.phase], hours: seg.hours,
+    const row = { ...seg.row, id, kind: 'phase', name: seg.bench ? 'First coat on primed stock at the workbench' : seg.installName || phases[seg.phase], hours: seg.hours,
       durationDays: seg.ef - seg.es, deps: [], phase: seg.phase, roomName: seg.roomName };
     plan.items.push(row);
     plan.sched[id] = { es: seg.es, ef: seg.ef, slack: seg.slack, critical: seg.slack < 1e-5 };
