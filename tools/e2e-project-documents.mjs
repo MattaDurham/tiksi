@@ -103,7 +103,74 @@ try {
   const copies = (await readdir(state + '/workspace/history')).filter(name => name.endsWith('.tiksi') && name !== 'synthetic-recovery.tiksi');
   const recoveryNotes = JSON.parse(execFileSync('python3', ['-c', 'import json,pathlib,sys,zipfile;print(json.dumps([p.get("notes") for n in sys.argv[2:] for p in json.loads(zipfile.ZipFile(pathlib.Path(sys.argv[1])/n).read("workspace.json"))["properties"]]))', state + '/workspace/history', ...copies], { encoding: 'utf8' }));
   assert(recoveryNotes.includes('Changed before restore'), 'restoring preserves the prior workspace in recovery history');
+
+  await page.evaluate(async () => {
+    const s = await import('/js/store.js'), { newSet } = await import('/js/doc-sets.js');
+    const prop = s.activeProperty();
+    prop.docSets.push(newSet('Saved layout from previous review'));
+    const project = (id, name, selected, price) => ({ id, name, propertyId: prop.id, selected, category: 'interior',
+      status: 'scoped', startDate: '', notes: '', items: [{ id: id + '-item', name: 'Install ' + name,
+        qty: 1, unit: 'ls', low: price, likely: price, high: price, durationDays: 1, elementIds: [], deps: [], status: 'todo' }] });
+    s.ws.data.projects.push(project('option-a', 'Cap A', true, 127.25), project('option-b', 'Cap B', false, 249.50));
+    s.touch(); await (await import('/js/disk-workspace.js')).diskWorkspace.sync();
+  });
+  await page.goto(origin + '/#/documents');
+  await page.reload();
+  const cover = page.locator('.dc-paper svg'), picker = page.locator('[data-picker]');
+  await page.waitForFunction(() => document.querySelector('.dc-paper svg')?.textContent.includes('$127.25'));
+  assert.match(await picker.innerText(), /Current selection drawings/);
+  assert.match(await cover.textContent(), /Cap A/);
+  assert.doesNotMatch(await cover.textContent(), /Cap B/);
+  assert.equal(await page.locator('[data-add],[data-del-set],[data-issue-note]').count(), 0, 'generated drawings are read-only');
+  await page.locator('[data-save]').click();
+  await page.waitForFunction(() => /^(Saved |The PDF could not)/.test(document.querySelector('[data-status]')?.textContent || ''),
+    null, { timeout: 90000 });
+  assert.match(await page.locator('[data-status]').textContent(), /^Saved /);
+  async function savedIssue() {
+    return page.evaluate(async () => {
+      const s = await import('/js/store.js'), { photoBytes } = await import('/js/photos-store.js');
+      const { sha256 } = await import('/js/sha256.js'), p = s.activeProperty();
+      const saved = p.docSets.find(x => x.id === 'working-' + p.id);
+      const rev = saved.revisions[0];
+      return { note: rev.note, hash: await sha256(await photoBytes(rev.documentId)), recorded: rev.pdfHash,
+        revision: rev.n, storedSheets: saved.sheets.length };
+    });
+  }
+  const saved = await savedIssue();
+  assert.match(saved.note, /Cap A.*\$127\.25/); assert.equal(saved.hash, saved.recorded);
+  assert.equal(saved.revision, 1); assert.equal(saved.storedSheets, 0);
+  await page.locator('[data-toolbar] a[href*="estimate"]').click();
+  await page.locator('[data-sel="option-a"]').first().uncheck();
+  await page.locator('[data-sel="option-b"]').first().check();
+  await page.goto(origin + '/#/documents');
+  await page.waitForFunction(() => document.querySelector('.dc-paper svg')?.textContent.includes('$249.50'));
+  assert.match(await page.locator('[data-inspector]').textContent(), /Cap B/);
+  await picker.click();
+  await page.locator('[data-set]').filter({ hasText: 'Saved layout from previous review' }).click();
+  assert.match(await page.locator('[data-toolbar]').textContent(), /OPEN CURRENT DRAWINGS/);
+  await page.locator('[data-current-drawings]').click();
+  assert.match(await cover.textContent(), /\$249\.50/);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('.dc-paper svg')?.textContent.includes('$249.50'));
+  assert.deepEqual(await savedIssue(), saved, 'changing or reopening the working selection preserves the issued PDF');
+  await page.locator('.dc-inspector a[href*="doc=summary"]').click();
+  await page.waitForFunction(() => document.querySelector('#jd-paper')?.textContent.includes('$249.50'));
+  await page.goto(origin + '/#/estimate?program');
+  await page.locator('[data-sel="option-b"]').first().uncheck();
+  await page.goto(origin + '/#/documents');
+  await page.waitForFunction(() => document.querySelector('.dc-paper svg')?.textContent.includes('No projects selected'));
+  assert.doesNotMatch(await cover.textContent(), /\$249\.50|\$127\.25/);
+  await page.locator('#btn-file').click();
+  await page.locator('[data-file-tab="settings"]').click();
+  await page.locator('[data-launch-view]').selectOption('estimate');
+  await page.locator('[data-close-file]').click();
+  await page.evaluate(async () => (await import('/js/disk-workspace.js')).diskWorkspace.sync());
+  await page.goto(origin + '/');
+  await page.locator('[data-sel-total]').waitFor();
+  assert.equal(new URL(page.url()).hash, '#/estimate?program');
+  await page.goto(origin + '/#/documents');
+  await cover.waitFor();
   assert.deepEqual(errors, []);
-  console.log('Project document popup, streamed download, missing-file error, and binary recovery restore passed.');
+  console.log('Project files and recovery passed. Current drawings follow checked estimates, survive reload, and keep saved PDFs intact.');
 } catch (error) { console.error(log); throw error; }
 finally { await browser?.close(); server.kill('SIGTERM'); await rm(state, { recursive: true, force: true }); }

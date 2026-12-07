@@ -17,6 +17,7 @@
 //   schedule   a table: { source: 'openings'|'rooms'|'products'|'items', projectId, levelId }
 //   text       notes: { text }
 // Every viewport also has { id, title, showTitle, number } for its drawing label.
+import { normalizeFabricationMarks } from './fabrication-viewport.js';
 
 export const PAPERS = [
   { id: 'letter', label: 'Letter, 8 1/2 x 11 in', w: 11, h: 8.5 },
@@ -45,7 +46,7 @@ export const STYLES = [
 ];
 export const KINDS = {
   plan: 'Plan', section: 'Section', elevation: 'Elevation', view3d: '3D view',
-  image: 'Photo or document', schedule: 'Schedule', text: 'Text',
+  image: 'Photo or document', schedule: 'Schedule', text: 'Text', fabrication: 'Fabrication schedule',
 };
 export const SCHEDULE_SOURCES = { openings: 'Door and window schedule', rooms: 'Room schedule', products: 'Product schedule', items: 'Scope items of a project' };
 export const TITLE_BLOCK_W = 2.5;   // in: the title block strip down the right edge
@@ -132,6 +133,7 @@ export function normalizeViewport(v) {
   if (v.kind === 'plan') {
     out.levelId = str(v.levelId);
     out.cut = fin(v.cut) ? clamp(num(v.cut), 0.05, 20) : 1.2;
+    if (Array.isArray(v.highlightRoomIds)) out.highlightRoomIds = [...new Set(v.highlightRoomIds.filter(id => typeof id === 'string' && ID_RE.test(id)))];
     out.center = vec(v.center, 2) || [0, 0];
     if (Array.isArray(v.callouts)) out.callouts = [...new Set(v.callouts.filter(id => typeof id === 'string' && ID_RE.test(id)))];
     const l = v.layers && typeof v.layers === 'object' ? v.layers : {};
@@ -143,6 +145,7 @@ export function normalizeViewport(v) {
     out.clip = v.kind === 'section';
     out.depth = fin(v.depth) && num(v.depth) > 0 ? num(v.depth) : 0;   // 0 = everything beyond the cut
     out.wallId = str(v.wallId);
+    if (v.kind === 'section' && v.limitToLine === true) out.limitToLine = true;
     if (v.kind === 'elevation') out.side = ELEVATION_SIDES[v.side] ? v.side : '';
   } else if (v.kind === 'view3d') {
     const c = v.camera && typeof v.camera === 'object' ? v.camera : {};
@@ -159,7 +162,11 @@ export function normalizeViewport(v) {
     out.levelId = str(v.levelId);
   } else if (v.kind === 'text') {
     out.text = str(v.text).slice(0, 20000);
+    if (v.textAlign === 'right') out.textAlign = 'right';
     out.fontSize = fin(v.fontSize) ? clamp(num(v.fontSize), 5, 72) : 9;
+    if (typeof v.targetViewportId === 'string' && ID_RE.test(v.targetViewportId)) out.targetViewportId = v.targetViewportId;
+  } else if (v.kind === 'fabrication') {
+    out.marks = normalizeFabricationMarks(v.marks);
   }
   if (['image', 'view3d'].includes(v.kind)) {
     const crop = vec(v.crop, 4);

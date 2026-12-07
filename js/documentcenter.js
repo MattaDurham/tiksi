@@ -20,6 +20,7 @@ import {
 } from './doc-sets.js';
 import { renderViewport, geometrySignature, tagSignature, modelBounds3d, releaseRenderer } from './sheet-render.js';
 import { programForTag } from './program-tags.js';
+import { programProjects } from './program.js';
 import { tagShown, UNTAGGED_LABEL, OVERRIDE_UNTAGGED } from './tags.js';
 import { beginDrawingEdit, canRestoreDrawing, restoreDrawing } from './drawing-history.js';
 import { chooseCrop, cropPicture } from './drawing-crop.js';
@@ -30,6 +31,7 @@ import { isPictureRef } from './picture-assets.js';
 import { photoBytes } from './photos-store.js';
 import { renderPdfPage, addDocumentFromFile, stageDocument } from './documents.js';
 import { drawingInputs, captureDrawing, drawingProblems } from './drawing-issue.js';
+import { workingDrawingSet, workingSetId } from './working-drawing-set.js';
 import { drawingPdf } from './drawing-pdf.js';
 import { duplicateOpeningMarks, openingMarkWasIssued, replaceDuplicateOpeningMark, openingSchedule } from './opening-schedule.js';
 import { sameJson } from './workspace-merge.js';
@@ -41,7 +43,7 @@ const PT = 72;
 const EXPORT_DPI = 150; // raster viewports; the sheet and its annotation stay vector
 let exporting = false;
 
-let el = null, prop = null;
+let el = null, prop = null, workingSet = null;
 let setId = '', sheetId = '', selectedId = '', adjustId = '';
 let viewing = null;               // { kind: 'doc', id, page } | null: a saved document open in the middle
 let zoom = 0;                     // px per point; 0 = fit
@@ -51,7 +53,12 @@ const cache = new Map();          // render key -> { href } (screen renders)
 let queue = Promise.resolve(), queued = new Set();
 let redrawTimer = null, status = '';
 
-const curSet = () => (prop?.docSets || []).find(s => s.id === setId) || null;
+const findSet = id => (workingSet?.id === id ? workingSet : prop?.docSets?.find(s => s.id === id)) || null;
+const curSet = () => findSet(setId);
+const showingWorking = () => !!workingSet && !viewing && setId === workingSet.id;
+const setChoices = () => workingSet ? [workingSet, ...prop.docSets.filter(s => s.id !== workingSet.id)] : prop.docSets;
+const drawingDate = set => set === workingSet ? isoToday() : set.revisions.at(-1)?.date || isoToday();
+const needsImage = v => !['text', 'schedule', 'fabrication'].includes(v.kind) && (v.kind !== 'plan' || v.layers.model);
 const curSheet = () => curSet()?.sheets.find(s => s.id === sheetId) || null;
 const curDoc = () => viewing && (prop.photos || []).find(d => d.id === viewing.id);
 let thumbObserver, thumbCache = new Map(), thumbQueue = Promise.resolve();
@@ -75,20 +82,36 @@ function updateHistoryButtons() {
   }
 }
 function restoreEdit(direction) {
-  if (viewing || exporting || cancelDrag) return;
+  if (showingWorking() || viewing || exporting || cancelDrag) return;
   const at = restoreDrawing(prop, direction);
   if (!at) return;
   setId = at.setId; sheetId = at.sheetId; selectedId = at.selectedId; adjustId = '';
-  if (!curSet()) setId = prop.docSets[0]?.id || '';
+  if (!curSet()) setId = setChoices()[0]?.id || '';
   if (!curSheet()) sheetId = curSet()?.sheets[0]?.id || '';
   if (!curVp()) selectedId = '';
   touch(); render();
 }
+function refreshWorkingSet() {
+  const id = workingSetId(prop);
+  const saved = prop.docSets.find(s => s.id === id);
+  workingSet = saved || programProjects(prop, ws.data).length
+    ? workingDrawingSet(prop, saved, ws.data) : null;
+}
+function openWorking(keepStatus = false) {
+  if (!workingSet) return;
+  setId = workingSet.id; sheetId = workingSet.sheets[0]?.id || '';
+  viewing = null; selectedId = ''; adjustId = ''; zoom = 0;
+  if (!keepStatus) status = '';
+}
 export function mount(root) {
   el = root;
+  const previousProperty = prop?.id;
   prop = activeProperty();
   if (!prop) { el.innerHTML = '<div class="empty-state"><b>No property</b>Create or open a property first.</div>'; return; }
   prop.docSets = prop.docSets || [];
+  refreshWorkingSet();
+  if (workingSet) openWorking(previousProperty === prop.id);
+  else if (previousProperty !== prop.id) { setId = ''; sheetId = ''; viewing = null; zoom = 0; status = ''; }
   if (!curSet()) { setId = prop.docSets[0]?.id || ''; sheetId = ''; selectedId = ''; }
   if (!curSheet()) sheetId = curSet()?.sheets[0]?.id || '';
   render();
@@ -96,7 +119,16 @@ export function mount(root) {
     if (!el) return;
     clearTimeout(redrawTimer);
     updateHistoryButtons();
-    redrawTimer = setTimeout(() => { if (el) { thumbCache = new Map(); drawSheet(); renderLists(); } }, 120);
+    redrawTimer = setTimeout(() => {
+      if (!el) return;
+      thumbCache = new Map();
+      const previous = workingSet;
+      refreshWorkingSet();
+      if (!previous && workingSet && !curSet() && !viewing) openWorking();
+      if (!curSheet()) sheetId = curSet()?.sheets[0]?.id || '';
+      if (showingWorking()) { renderInspector(); renderToolbar(); }
+      drawSheet(); renderLists();
+    }, 120);
   });
   window.addEventListener('keydown', onKey);
 }
@@ -112,6 +144,21 @@ export function unmount() {
   el = null; adjustId = '';
   releaseRenderer();
   cache.clear(); images = new Map();
+}
+
+export function sharedChange() {
+  const next = activeProperty();
+  if (!el || !next || next.id !== prop?.id) return false;
+  prop = next;
+  clearTimeout(redrawTimer);
+  thumbCache = new Map();
+  refreshWorkingSet();
+  if (!curSet()) setId = setChoices()[0]?.id || '';
+  if (!curSheet()) sheetId = curSet()?.sheets[0]?.id || '';
+  if (viewing && !curDoc()) viewing = null;
+  if (!curVp()) { selectedId = ''; adjustId = ''; }
+  render();
+  return true;
 }
 
 // ---------- layout ----------
@@ -192,16 +239,16 @@ function observeThumbs() {
               href = page.canvas.toDataURL('image/jpeg', 0.8);
             } else href = await imageHref({ kind: 'image', photoId: thumbDoc }, 160, 160);
           } else {
-            const set = prop.docSets.find(s => s.id === thumbSet);
+            const set = findSet(thumbSet);
             const sheet = set?.sheets.find(s => s.id === thumbSheet);
             if (!sheet) return;
             const pics = new Map(), paper = paperOf(set), scale = 160 / Math.max(paper.w, paper.h);
             for (const v of sheet.viewports) {
-              if (v.kind === 'text' || v.kind === 'schedule') continue;
+              if (!needsImage(v)) continue;
               if (exporting || !target.isConnected || cache !== thumbCache) return;
               pics.set(v.id, { href: await imageHref(v, Math.max(1, Math.round(v.w * scale)), Math.max(1, Math.round(v.h * scale))) });
             }
-            const svg = sheetSvg(prop, set, sheet, pics, { index: set.sheets.indexOf(sheet), count: set.sheets.length, date: set.revisions.at(-1)?.date || isoToday() });
+            const svg = sheetSvg(prop, set, sheet, pics, { index: set.sheets.indexOf(sheet), count: set.sheets.length, date: drawingDate(set), working: set === workingSet });
             href = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
           }
           cache.set(key, href);
@@ -224,25 +271,34 @@ function docThumb(d, page = 1) {
 function choice(thumb, name, meta = '') {
   return `${thumb}<span class="dc-choice-text"><b>${esc(name)}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</span>`;
 }
+const fileLabel = d => d.documentLabel || d.name;
+const fileDate = (d, rev) => d.documentDate || rev?.date || String(d.createdAt || '').slice(0, 10);
 function renderLists() {
   if (!el) return;
-  const sets = prop.docSets, set = curSet(), doc = curDoc();
+  const sets = setChoices(), set = curSet(), doc = curDoc();
   const docs = (prop.photos || []).filter(d => d.kind === 'document').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  const setChoice = s => choice(sheetThumb(s, s.sheets[0]), s.name, s.sheets.length + (s.sheets.length === 1 ? ' sheet' : ' sheets') + ' · ' + paperOf(s).label.split(',')[0] + (s.revisions.length ? ' · rev ' + s.revisions.at(-1).n : ''));
-  el.querySelector('[data-picker]').innerHTML = (doc ? choice(docThumb(doc), doc.name) : set ? setChoice(set) : choice('', 'Choose a set or file')) + '<span aria-hidden="true">▾</span>';
+  const setChoice = s => {
+    const latest = s.revisions.at(-1);
+    const meta = s === workingSet ? ['Current estimate', s.selectionPriceLabel]
+      : ['Saved layout', s.sheets.length + (s.sheets.length === 1 ? ' sheet' : ' sheets'), latest && 'rev ' + latest.n, latest?.date];
+    return choice(sheetThumb(s, s.sheets[0]), s.name, meta.filter(Boolean).join(' · '));
+  };
+  const revisions = new Map(sets.flatMap(s => s.revisions.map(r => [r.documentId, r])));
+  const fileMeta = d => [d.mime === 'application/pdf' ? 'Saved PDF' : 'Saved file', fileDate(d, revisions.get(d.id))].filter(Boolean).join(' · ');
+  el.querySelector('[data-picker]').innerHTML = (doc ? choice(docThumb(doc), fileLabel(doc), fileMeta(doc)) : set ? setChoice(set) : choice('', 'Choose a set or file')) + '<span aria-hidden="true">▾</span>';
   el.querySelector('[data-sets]').innerHTML = sets.map(s => `<button class="dc-row dc-choice ${s === set && !viewing ? 'active' : ''}" data-set="${esc(s.id)}">${setChoice(s)}</button>`).join('') || '<p class="dc-empty">No drawing sets yet.</p>';
-  el.querySelector('[data-saved]').innerHTML = docs.map(d => `<button class="dc-row dc-choice ${doc === d ? 'active' : ''}" data-doc="${esc(d.id)}">${choice(docThumb(d), d.name, [d.pageCount > 1 ? d.pageCount + ' pages' : '', String(d.createdAt || '').slice(0, 10)].filter(Boolean).join(' · '))}</button>`).join('') || '<p class="dc-empty">No saved files yet.</p>';
+  el.querySelector('[data-saved]').innerHTML = docs.map(d => `<button class="dc-row dc-choice ${doc === d ? 'active' : ''}" data-doc="${esc(d.id)}">${choice(docThumb(d), fileLabel(d), fileMeta(d) + (d.pageCount > 1 ? ' · ' + d.pageCount + ' pages' : ''))}</button>`).join('') || '<p class="dc-empty">No saved files yet.</p>';
   el.querySelectorAll('[data-set], [data-doc]').forEach(b => b.onclick = () => {
     if (b.dataset.set) {
       setId = b.dataset.set; sheetId = curSet().sheets[0]?.id || ''; viewing = null;
     } else viewing = { kind: 'doc', id: b.dataset.doc, page: 1 };
-    selectedId = ''; adjustId = ''; render(); el.querySelector('[data-picker]').focus();
+    selectedId = ''; adjustId = ''; zoom = 0; status = ''; render(); el.querySelector('[data-picker]').focus();
   });
   el.querySelector('[data-sheets-box]').hidden = !set && !doc;
-  el.querySelector('[data-new-sheet]').hidden = !!doc;
+  el.querySelector('[data-new-sheet]').hidden = !!doc || showingWorking();
   const sheets = el.querySelector('[data-sheets]');
   if (doc) {
-    const revision = sets.flatMap(s => s.revisions).find(r => r.documentId === doc.id);
+    const revision = revisions.get(doc.id);
     sheets.innerHTML = Array.from({ length: doc.pageCount || 1 }, (_, i) => {
       const number = revision?.sheets?.[i]?.number;
       return `<div class="dc-sheet-row"><button class="dc-row dc-choice" data-index="${i}">${choice(docThumb(doc, i + 1), number || 'Page ' + (i + 1), number ? 'Page ' + (i + 1) : '')}</button></div>`;
@@ -250,10 +306,10 @@ function renderLists() {
   } else if (set) {
     sheets.innerHTML = set.sheets.map((sh, i) => `<div class="dc-sheet-row">
         <button class="dc-row dc-choice" data-index="${i}" data-sheet="${esc(sh.id)}">${choice(sheetThumb(set, sh), sh.number, sh.title + ' · ' + sh.viewports.length + (sh.viewports.length === 1 ? ' view' : ' views'))}</button>
-        <span class="dc-row-tools">
+        ${showingWorking() ? '' : `<span class="dc-row-tools">
           <button class="icon-btn" data-sheet-up="${i}" title="Move up" ${i ? '' : 'disabled'}>▲</button>
           <button class="icon-btn" data-sheet-down="${i}" title="Move down" ${i < set.sheets.length - 1 ? '' : 'disabled'}>▼</button>
-        </span></div>`).join('') || '<p class="dc-empty">No sheets.</p>';
+        </span>`}</div>`).join('') || '<p class="dc-empty">No sheets.</p>';
     const move = (i, d) => { const finish = beginEdit(); const a = set.sheets; [a[i], a[i + d]] = [a[i + d], a[i]]; numberViewports(set); finish(); renderLists(); drawSheet(); };
     sheets.querySelectorAll('[data-sheet-up]').forEach(b => b.onclick = () => move(+b.dataset.sheetUp, -1));
     sheets.querySelectorAll('[data-sheet-down]').forEach(b => b.onclick = () => move(+b.dataset.sheetDown, 1));
@@ -328,12 +384,17 @@ function bindPageScroll(stage) {
 function renderToolbar() {
   const bar = el.querySelector('[data-toolbar]');
   const set = curSet();
+  const backToWorking = workingSet && !showingWorking()
+    ? '<button class="btn small" data-current-drawings>OPEN CURRENT DRAWINGS</button>' : '';
+  const bindCurrent = () => bar.querySelector('[data-current-drawings]')?.addEventListener('click', () => { openWorking(); render(); });
   if (viewing) {
-    bar.innerHTML = `<button class="btn small" data-back>◀ BACK TO SHEETS</button><span class="dc-sp"></span>
-      <button class="btn small" data-place ${curSheet() ? '' : 'disabled title="Open a drawing set first"'}>PLACE ON SHEET</button>
+    const authored = !workingSet || set !== workingSet;
+    bar.innerHTML = `${backToWorking}${authored ? '<button class="btn small" data-back>◀ BACK TO SHEETS</button>' : ''}<span class="dc-sp"></span>
+      ${authored ? `<button class="btn small" data-place ${curSheet() ? '' : 'disabled title="Open a drawing set first"'}>PLACE ON SHEET</button>` : ''}
       <button class="btn small" data-download-doc>DOWNLOAD</button>`;
-    bar.querySelector('[data-back]').onclick = () => { viewing = null; render(); };
-    bar.querySelector('[data-place]').onclick = () => { const id = viewing.id, page = viewing.page; viewing = null; addViewport('image', { photoId: id, page }); render(); };
+    bar.querySelector('[data-back]')?.addEventListener('click', () => { viewing = null; render(); });
+    bar.querySelector('[data-place]')?.addEventListener('click', () => { const id = viewing.id, page = viewing.page; viewing = null; addViewport('image', { photoId: id, page }); render(); });
+    bindCurrent();
     bar.querySelector('[data-download-doc]').onclick = downloadDoc;
     return;
   }
@@ -347,21 +408,23 @@ function renderToolbar() {
   // Laying out a sheet takes a mouse (drag, double-click, the wheel, keys): on a touch device the
   // sheets are for looking at, and PDFs are made on the Mac.
   if (touchDevice()) {
-    bar.innerHTML = `<span class="dc-hint" data-touch-viewer>Arrange sheets and save PDFs on the Mac. Here you can look at the sheets and open saved documents.</span><span class="dc-sp"></span>
+    bar.innerHTML = `${backToWorking}<span class="dc-hint" data-touch-viewer>${showingWorking() ? 'Working drawings follow the selection in Estimate.' : 'Arrange sheets and save PDFs on the Mac. Here you can look at the sheets and open saved documents.'}</span><span class="dc-sp"></span>
       <button class="btn small" data-zoom="-1" aria-label="Zoom out">−</button><button class="btn small" data-zoom="0">FIT</button><button class="btn small" data-zoom="1" aria-label="Zoom in">+</button>`;
-    bindZoom(bar);
+    bindZoom(bar); bindCurrent();
     return;
   }
   const add = Object.entries({ plan: 'PLAN', section: 'SECTION', elevation: 'ELEVATION', view3d: '3D VIEW', image: 'PHOTO OR PAGE', schedule: 'SCHEDULE', text: 'TEXT' })
     .map(([k, l]) => `<button class="btn small" data-add="${k}" title="Add a ${esc(KINDS[k].toLowerCase())} to this sheet">${l}</button>`).join('');
-  bar.innerHTML = `${historyButtons}<span class="dc-add-label">ADD</span>${add}<span class="dc-sp"></span>
+  const tools = showingWorking() ? '<a class="btn small" href="#/estimate?program">CHANGE SELECTION IN ESTIMATE</a>'
+    : backToWorking + historyButtons + '<span class="dc-add-label">ADD</span>' + add;
+  bar.innerHTML = `${tools}<span class="dc-sp"></span>
     <button class="btn small" data-zoom="-1" title="Zoom out (Shift + scroll down)">−</button><button class="btn small" data-zoom="0" title="Fit the sheet">FIT</button><button class="btn small" data-zoom="1" title="Zoom in (Shift + scroll up)">+</button>
-    <button class="btn small" data-refresh title="Render every view on this sheet again">REFRESH</button>
+    ${showingWorking() ? '' : '<button class="btn small" data-refresh title="Render every view on this sheet again">REFRESH</button>'}
     <button class="btn small" data-pdf title="Download a draft without recording a revision">DOWNLOAD DRAFT PDF</button>
     <button class="btn small primary" data-save title="Save this set as a PDF in the property's documents, as the next revision">SAVE PDF TO PROJECT</button>`;
   bar.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addViewport(b.dataset.add));
-  bindHistory(); bindZoom(bar);
-  bar.querySelector('[data-refresh]').onclick = () => { cache.clear(); images = new Map(); drawSheet(true); };
+  bindHistory(); bindZoom(bar); bindCurrent();
+  bar.querySelector('[data-refresh]')?.addEventListener('click', () => { cache.clear(); images = new Map(); drawSheet(true); });
   bar.querySelector('[data-pdf]').onclick = () => working(exportPdf(false));
   bar.querySelector('[data-save]').onclick = () => working(exportPdf(true));
   if (exporting) bar.querySelectorAll('button').forEach(b => b.disabled = true);
@@ -373,7 +436,7 @@ function setStatus(t) { status = t; const s = el?.querySelector('[data-status]')
 
 function addSheet() {
   const set = curSet();
-  if (!set) return;
+  if (!set || set === workingSet) return;
   const finish = beginEdit();
   const sh = newSheet(nextSheetNumber(set.sheets), 'Sheet ' + (set.sheets.length + 1));
   set.sheets.push(sh); sheetId = sh.id; selectedId = ''; viewing = null;
@@ -401,7 +464,7 @@ function freeBox(kind) {
 
 async function addViewport(kind, extra = {}) {
   const sheet = curSheet();
-  if (!sheet) return;
+  if (!sheet || showingWorking()) return;
   const box = freeBox(kind);
   const b = ['plan', 'section', 'elevation', 'view3d'].includes(kind) ? await planBox() : null;
   if (curSheet() !== sheet || viewing || !el) return;
@@ -486,7 +549,8 @@ function renderKey(v, px, py, geo = geometryKey()) {
   const base = { kind: v.kind, w: v.w, h: v.h, style: v.style, px, py, crop: v.crop };
   if (v.kind === 'image') return JSON.stringify({ ...base, photoId: v.photoId, page: v.page });
   const params = v.kind === 'plan' ? { levelId: v.levelId, cut: v.cut, center: v.center, scale: v.scale, model: v.layers.model }
-    : v.kind === 'view3d' ? { camera: v.camera, cut: v.cut } : { line: v.line, flip: v.flip, center: v.center, scale: v.scale, clip: v.clip, depth: v.depth };
+    : v.kind === 'view3d' ? { camera: v.camera, cut: v.cut } : { line: v.line, flip: v.flip, center: v.center, scale: v.scale,
+      clip: v.clip, depth: v.depth, limitToLine: v.limitToLine };
   const tags = tagSignature(prop, v);
   return geo + ':' + hash(tags) + JSON.stringify({ ...base, ...params });
 }
@@ -500,18 +564,21 @@ function drawSheet(refit) {
   const z = zoom || fitZoom();
   const p = paperOf(set);
   const dpr = window.devicePixelRatio || 1;
-  const geo = geometryKey();
+  let geo;
   for (const v of sheet.viewports) {
-    if (v.kind === 'schedule' || v.kind === 'text') continue;
+    if (!needsImage(v)) continue;
     const density = Math.min(PT * z * dpr, 2400 / Math.max(v.w, v.h));
     const px = Math.max(1, Math.round(v.w * density)), py = Math.max(1, Math.round(v.h * density));
-    const key = renderKey(v, px, py, geo);
+    const key = renderKey(v, px, py, geo ??= geometryKey());
     const hit = cache.get(key);
     if (hit) images.set(v.id, { ...hit, key });
-    else enqueue(v, key, px, py);
+    else {
+      if (images.get(v.id)?.key !== key) images.delete(v.id);
+      enqueue(v, key, px, py);
+    }
   }
   const svg = sheetSvg(prop, set, sheet, images, { screen: true, zoom: z, selectedId, adjustId, index: set.sheets.indexOf(sheet), count: set.sheets.length,
-    date: set.revisions.length ? set.revisions[set.revisions.length - 1].date : isoToday() });
+    date: drawingDate(set), working: showingWorking() });
   const keepScroll = stage.querySelector('.dc-paper') ? [stage.scrollLeft, stage.scrollTop] : null;
   stage.innerHTML = `<div class="dc-paper" style="width:${Math.round(p.w * PT * z)}px;height:${Math.round(p.h * PT * z)}px">${svg}</div>`;
   const svgEl = stage.querySelector('svg');
@@ -585,15 +652,15 @@ function bindSheet(svg) {
     const marker = e.target.closest('[data-callout]');
     if (!marker || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
     const target = drawingTarget(curSet(), marker.dataset.callout);
-    if (!target?.label) return;
+    if (!target?.sheet) return;
     e.preventDefault();
-    sheetId = target.sheet.id; selectedId = target.view.id; adjustId = '';
+    sheetId = target.sheet.id; selectedId = showingWorking() ? '' : target.view.id; adjustId = '';
     render();
   };
   svg.addEventListener('click', follow);
   svg.addEventListener('keydown', follow);
   // On a touch device the sheet is a viewer (renderToolbar): nothing on it moves under a finger.
-  if (touchDevice()) return;
+  if (touchDevice() || showingWorking()) return;
   // The sheet is redrawn while dragging (selecting a view redraws it too), so always measure
   // against the drawing that is on screen now.
   const toPaper = e => {
@@ -754,7 +821,7 @@ function onKey(e) {
   const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
   if (step && !adjustId) { e.preventDefault(); showPage(pageIndex() + step); return; }
   if (e.key === 'Escape' && adjustId) { adjustId = ''; setStatus(''); drawSheet(); renderInspector(); }
-  else if ((e.key === 'Delete' || e.key === 'Backspace') && curVp() && !adjustId) { e.preventDefault(); deleteViewport(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && curVp() && !adjustId && !showingWorking()) { e.preventDefault(); deleteViewport(); }
 }
 
 function deleteViewport() {
@@ -771,12 +838,31 @@ function deleteViewport() {
 
 const opt = (val, label, cur) => `<option value="${esc(String(val))}" ${String(val) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
 const field = (label, html, hint = '') => `<div class="field"><label>${esc(label)}${hint ? ` <span class="faint">${esc(hint)}</span>` : ''}</label>${html}</div>`;
+const revisionList = set => set.revisions.length ? `<ul class="dc-revs">${set.revisions.slice().reverse().map(r => `<li><b>${r.n}</b> ${esc(r.date)} ${esc(r.note)} ${(prop.photos || []).some(p => p.id === r.documentId) ? `<button class="link-btn" data-open-rev="${esc(r.documentId)}">open</button>` : '<span class="faint">(PDF removed)</span>'}</li>`).join('')}</ul>` : '<p class="faint">None yet. SAVE PDF TO PROJECT saves revision 1.</p>';
+function bindRevisions(host) {
+  host.querySelectorAll('[data-open-rev]').forEach(b => b.onclick = () => {
+    selectedId = ''; adjustId = ''; viewing = { kind: 'doc', id: b.dataset.openRev, page: 1 }; render();
+  });
+}
 
 function renderInspector() {
   const host = el?.querySelector('[data-inspector]');
   if (!host) return;
   const set = curSet(), sheet = curSheet(), v = curVp();
   if (viewing) { host.innerHTML = docInspector(); bindDocInspector(host); return; }
+  if (showingWorking()) {
+    host.innerHTML = `<h3 class="kicker">CURRENT ESTIMATE SELECTION</h3><p><b>${esc(set.selectionLabel)}</b></p>
+      ${set.selectionPriceLabel ? `<p class="dc-current-price">${esc(set.selectionPriceLabel)}</p>` : ''}
+      <p class="dc-notes">These sheets update when the selected projects, rooms, products or quantities change.</p>
+      <nav class="dc-checks" aria-label="Current selection">
+        <a class="btn small" href="#/estimate?program">OPEN ESTIMATE</a>
+        <a class="btn small" href="#/documents?job&amp;doc=summary">PROJECT SUMMARY</a>
+        <a class="btn small" href="#/documents?job&amp;doc=shopping">SHOPPING LIST</a>
+        <a class="btn small" href="#/documents?job&amp;doc=cuts">CUT LIST BY STOCK PIECE</a>
+      </nav>
+      <h3 class="kicker">SAVED ISSUES</h3>${revisionList(set)}`;
+    bindRevisions(host); return;
+  }
   if (!set) { host.innerHTML = `<div class="dc-insp-empty"><b>Documents</b><p>A drawing set is a stack of sheets. Each sheet holds views of the model at a drawing scale (plans, sections, elevations and 3D views), plus photos, document pages, schedules and notes.</p><p>The views stay live: change the model and they redraw. SAVE PDF TO PROJECT keeps a dated copy as the next revision.</p></div>`; return; }
   if (v) { host.innerHTML = vpInspector(v); bindVpInspector(host, v); return; }
   const duplicates = duplicateOpeningMarks(prop);
@@ -784,7 +870,8 @@ function renderInspector() {
   const markRepairs = duplicates.flatMap(([mark, ids]) => ids.map(id =>
     `<div class="dc-mark-fix"><span>${esc(mark + ' · ' + (location.get(id) || 'Removed opening') + ' · ' + id)}</span>
       ${openingMarkWasIssued(prop, id, mark) ? '<span class="faint">Issued mark</span>' : `<button type="button" class="btn small" data-replace-mark="${esc(id)}">ASSIGN NEW MARK</button>`}</div>`)).join('');
-  host.innerHTML = `<h3 class="kicker">SHEET</h3>
+  const latest = set.revisions.at(-1);
+  host.innerHTML = `${workingSet ? `<h3 class="kicker">SAVED DRAWING LAYOUT</h3><p class="dc-notes">This layout keeps its authored scope and price notes.${latest ? ' Last issued ' + esc(latest.date) + ' as revision ' + latest.n + '.' : ''}</p>` : ''}<h3 class="kicker">SHEET</h3>
     ${field('Number', `<input type="text" data-sheet-f="number" value="${esc(sheet ? sheet.number : '')}">`)}
     ${field('Title', `<input type="text" data-sheet-f="title" value="${esc(sheet ? sheet.title : '')}">`)}
     ${sheet ? `<button class="btn small" data-del-sheet ${set.sheets.length > 1 ? '' : 'disabled title="A set keeps at least one sheet"'}>DELETE SHEET</button>` : ''}
@@ -798,7 +885,7 @@ function renderInspector() {
     ${markRepairs ? `<h3 class="kicker">DUPLICATE OPENING MARKS</h3>${markRepairs}` : ''}
     ${field('Next issue note', `<input type="text" maxlength="300" data-issue-note value="${esc(set.issueNote || '')}" placeholder="Issued">`)}
     <h3 class="kicker" style="margin-top:18px">REVISIONS</h3>
-    ${set.revisions.length ? `<ul class="dc-revs">${set.revisions.slice().reverse().map(r => `<li><b>${r.n}</b> ${esc(r.date)} ${esc(r.note)} ${(prop.photos || []).some(p => p.id === r.documentId) ? `<button class="link-btn" data-open-rev="${esc(r.documentId)}">open</button>` : '<span class="faint">(PDF removed)</span>'}</li>`).join('')}</ul>` : '<p class="faint">None yet. SAVE PDF TO PROJECT saves revision 1.</p>'}
+    ${revisionList(set)}
     <button class="btn small" data-del-set style="margin-top:14px">DELETE SET</button>`;
   host.querySelectorAll('[data-sheet-f]').forEach(i => i.onchange = () => { const finish = beginEdit(); sheet[i.dataset.sheetF] = i.value.trim() || sheet[i.dataset.sheetF]; finish(); renderLists(); drawSheet(); });
   host.querySelectorAll('[data-set-f]').forEach(i => i.onchange = () => { const finish = beginEdit(); set[i.dataset.setF] = i.value; finish(); renderLists(); zoom = 0; drawSheet(true); });
@@ -808,7 +895,7 @@ function renderInspector() {
     if (mark) { touch(); renderInspector(); drawSheet(); setStatus('Assigned opening mark ' + mark + '.'); }
   });
   host.querySelector('[data-issue-note]').onchange = e => { const finish = beginEdit(); set.issueNote = e.target.value.trim(); finish(); };
-  host.querySelectorAll('[data-open-rev]').forEach(b => b.onclick = () => { selectedId = ''; adjustId = ''; viewing = { kind: 'doc', id: b.dataset.openRev, page: 1 }; render(); });
+  bindRevisions(host);
   host.querySelector('[data-del-sheet]')?.addEventListener('click', () => {
     if (!confirm('Delete sheet ' + sheet.number + ' and its views?')) return;
     const finish = beginEdit();
@@ -818,7 +905,7 @@ function renderInspector() {
   host.querySelector('[data-del-set]').onclick = () => {
     if (!confirm('Delete the drawing set "' + set.name + '"? Its saved PDFs will still be available in the drawing set dropdown.')) return;
     const finish = beginEdit();
-    prop.docSets = prop.docSets.filter(s => s !== set); setId = prop.docSets[0]?.id || ''; sheetId = curSet()?.sheets[0]?.id || '';
+    prop.docSets = prop.docSets.filter(s => s !== set); setId = setChoices()[0]?.id || ''; sheetId = curSet()?.sheets[0]?.id || '';
     finish(); render();
   };
 }
@@ -1082,8 +1169,15 @@ function renderViewer() {
       href = buf ? URL.createObjectURL(new Blob([buf], { type: d.mime })) : d.thumb;
     }
     if (!el || viewing?.id !== d.id || viewing.page !== at || !host.isConnected) return;
-    host.innerHTML = `<div class="dc-pdf-paper"><img src="${esc(href)}" alt="${esc(d.name)}">${links.map(l =>
-      `<button type="button" class="dc-pdf-link" style="left:${100 * l.x}%;top:${100 * l.y}%;width:${100 * l.w}%;height:${100 * l.h}%" data-pdf-page="${l.page}" aria-label="Open page ${l.page}" title="Open page ${l.page}"></button>`).join('')}</div>`;
+    const hotspots = links.map(l => {
+      const style = `left:${100 * l.x}%;top:${100 * l.y}%;width:${100 * l.w}%;height:${100 * l.h}%`;
+      if (l.url) {
+        const label = esc('Open ' + new URL(l.url).hostname);
+        return `<a class="dc-pdf-link" style="${style}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}"></a>`;
+      }
+      return `<button type="button" class="dc-pdf-link" style="${style}" data-pdf-page="${l.page}" aria-label="Open page ${l.page}" title="Open page ${l.page}"></button>`;
+    });
+    host.innerHTML = `<div class="dc-pdf-paper"><img src="${esc(href)}" alt="${esc(fileLabel(d))}">${hotspots.join('')}</div>`;
     host.querySelectorAll('[data-pdf-page]').forEach(b => b.onclick = () => { showPage(Number(b.dataset.pdfPage) - 1); });
   })().catch(e => { host.textContent = 'This document could not be shown: ' + e.message; });
 }
@@ -1093,8 +1187,8 @@ function docInspector() {
   if (!d) return '';
   const rev = prop.docSets.flatMap(s => s.revisions.map(r => ({ s, r }))).find(x => x.r.documentId === d.id);
   return `<h3 class="kicker">SAVED DOCUMENT</h3>
-    <p><b>${esc(d.name)}</b></p>
-    <p class="faint">${d.mime === 'application/pdf' ? 'PDF' : 'Image'}${d.pageCount > 1 ? ', ' + d.pageCount + ' pages' : ''} · added ${esc(String(d.createdAt || '').slice(0, 10))}</p>
+    <p><b>${esc(fileLabel(d))}</b></p>
+    <p class="faint">${[d.mime === 'application/pdf' ? 'PDF' : 'Image', d.pageCount > 1 && d.pageCount + ' pages', fileDate(d, rev?.r)].filter(Boolean).map(esc).join(' · ')}</p>
     ${rev ? `<p class="faint">Revision ${rev.r.n} of the drawing set "${esc(rev.s.name)}".</p>` : ''}
     ${rev?.r.sourceHash ? `<details class="dc-issue-info"><summary>Issue record</summary>
       ${Number.isInteger(rev.r.sourceRevision) ? `<p>Source workspace revision ${rev.r.sourceRevision}</p>` : ''}
@@ -1103,7 +1197,7 @@ function docInspector() {
       <p>Sheets ${esc((rev.r.sheets || []).map(sh => sh.number).join(', '))}</p></details>` : ''}
     ${d.pageCount > 1 ? `<div class="dc-pager"><button class="btn small" data-page="-1" ${viewing.page > 1 ? '' : 'disabled'}>◀</button><span>Page ${viewing.page} of ${d.pageCount}</span><button class="btn small" data-page="1" ${viewing.page < d.pageCount ? '' : 'disabled'}>▶</button></div>` : ''}
     ${d.notes ? `<p class="dc-notes">${esc(d.notes)}</p>` : ''}
-    <p class="faint">PLACE ON SHEET puts this page on the open sheet. It also shows in PHOTOS, where it can be pinned in the 3D model.</p>`;
+    ${workingSet ? '<p class="dc-notes">This file keeps the contents it had when saved. Open current drawings for the selected estimate.</p>' : '<p class="faint">PLACE ON SHEET puts this page on the open sheet. It also shows in PHOTOS, where it can be pinned in the 3D model.</p>'}`;
 }
 
 function bindDocInspector(host) {
@@ -1141,7 +1235,9 @@ async function exportPdf(saveToProject) {
     const date = isoToday();
     if (saveToProject) {
       const n = Math.max(0, ...set.revisions.map(r => r.n)) + 1;
-      const rev = { n, date, note: set.issueNote || 'Issued', documentId: '', sourceHash,
+      const fromSelection = set.id === workingSetId(drawing.property);
+      const note = fromSelection ? [set.selectionLabel, set.selectionPriceLabel].filter(Boolean).join(' · ').slice(0, 300) : set.issueNote || 'Issued';
+      const rev = { n, date, note, documentId: '', sourceHash,
         ...(sourceRevision >= 0 ? { sourceRevision } : {}),
         sheets: set.sheets.map(sh => ({ id: sh.id, number: sh.number })),
         openingMarks: Object.fromEntries(openingSchedule(drawing.property).map(r => [r.id, r.number])) };
@@ -1158,6 +1254,10 @@ async function exportPdf(saveToProject) {
         }
       }
       staged = await stageDocument(new File([bytes], name, { type: 'application/pdf' }));
+      if (fromSelection) {
+        staged.documentLabel = [set.selectionLabel, set.selectionPriceLabel, 'Rev ' + n].filter(Boolean).join(' · ');
+        staged.documentDate = date;
+      }
       staged.notes = 'Drawing set "' + set.name + '", revision ' + n + ', issued ' + date + ' (' + set.sheets.length + ' sheets). ' + rev.note;
       rev.documentId = staged.id;
       const verify = data => {
@@ -1172,9 +1272,14 @@ async function exportPdf(saveToProject) {
       issue = {
         verify,
         attach(data) {
-          const { property, target } = records(data);
+          const { property, target: existing } = records(data);
+          if (!property || (!existing && !fromSelection)) throw new Error('The drawing set is no longer in the project.');
+          // Keep issued revisions only. The working sheets always come from the current selection.
+          const target = existing || { id: set.id, name: set.name, paper: set.paper, orientation: set.orientation,
+            titleBlock: { client: '', drawnBy: '', notes: '' }, issueNote: '', sheets: [], revisions: [] };
+          if (!existing) property.docSets.push(target);
           target.revisions.push(rev); property.photos.push(staged);
-          return () => { target.revisions.pop(); property.photos.pop(); };
+          return () => { target.revisions.pop(); property.photos.pop(); if (!existing) property.docSets.pop(); };
         },
         present(data) {
           const { property, target } = records(data);
@@ -1184,7 +1289,7 @@ async function exportPdf(saveToProject) {
       if (diskWorkspace) await diskWorkspace.commitDrawingIssue(issue);
       else await commitLocalDrawingIssue(localBaseline, data => { verify(data); return issue.attach(data); });
       setStatus('Saved ' + name + ' to this property’s documents.');
-      if (el) { renderLists(); renderInspector(); drawSheet(); }
+      if (el) { refreshWorkingSet(); renderLists(); renderInspector(); drawSheet(); }
     } else {
       const bytes = await setPdf(drawing, { date, draft: true, progress: n => setStatus('Rendering draft sheet ' + n + ' of ' + set.sheets.length + '…') });
       download(new Blob([bytes], { type: 'application/pdf' }), set.name + ' - draft - ' + date + '.pdf');
@@ -1207,7 +1312,7 @@ async function setPdf(drawing, { date, draft = false, progress }) {
       progress(index + 1);
       const imgs = new Map(), links = [];
       for (const v of sheet.viewports) {
-        if (v.kind === 'schedule' || v.kind === 'text' || v.kind === 'plan' && !v.layers.model) continue;
+        if (!needsImage(v)) continue;
         const px = Math.round(v.w * EXPORT_DPI), py = Math.round(v.h * EXPORT_DPI);
         try {
           const href = await imageHref(v, px, py, 'image/jpeg', drawing);
@@ -1219,9 +1324,10 @@ async function setPdf(drawing, { date, draft = false, progress }) {
           imgs.set(v.id, { error: message });
         }
       }
-      const svg = sheetSvg(property, set, sheet, imgs, { data: schedules, index, count: set.sheets.length, date, links, draft });
+      const svg = sheetSvg(property, set, sheet, imgs, { data: schedules, index, count: set.sheets.length, date, links, draft,
+        working: draft && set.id === workingSetId(property) });
       yield { svg, links, number: sheet.number,
-        drawings: sheet.viewports.filter(v => v.showTitle && v.number).map(v => ({ id: v.id, x: v.x * PT, y: v.y * PT })) };
+        drawings: sheet.viewports.map(v => ({ id: v.id, x: v.x * PT, y: v.y * PT })) };
     }
   }
   if (!set.sheets.length) throw new Error('Add a sheet to export.');

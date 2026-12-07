@@ -69,11 +69,11 @@ export function selectedDocumentJobs(projects, start) {
     ...jobAmounts(groups) };
 }
 
-function byRoom(selected) {
+export function selectedDocumentRooms(selected) {
   const rooms = new Map();
   for (const [i, job] of selected.groups.entries()) {
     for (const r of [...job.rooms, { ...job.other, name: 'Project-wide work', general: true }]) {
-      if (!r.items.length && !r.trim?.length) continue;
+      if (!r.items.length && !r.trim?.length && !r.price?.likely && !r.project?.scopeTakeoff) continue;
       const key = r.general ? 'general' : r.project.roomId ? 'room:' + r.project.roomId : 'name:' + r.name.trim().toLowerCase();
       if (!rooms.has(key)) rooms.set(key, { key, name: r.name, parts: selected.groups.map(() => []) });
       rooms.get(key).parts[i].push(r);
@@ -184,7 +184,7 @@ export function proposalHtml(job, prop) {
   const start = job.origin || root.startDate || ws.data.settings.programStart || '';
   const days = job.schedule.days, price = Math.round(job.price.likely * 100) / 100;
   const rooms = (job.rooms || []).filter(r => Math.round(r.price.likely) > 0);
-  const work = job.groups ? byRoom(job).map(r => {
+  const work = job.groups ? selectedDocumentRooms(job).map(r => {
     const parts = r.parts.flat();
     const scope = r.parts.map((parts,i) => parts.length
       ? `<p>${job.groups.length > 1 ? '<b>' + esc(job.groups[i].root.name) + '</b> · ' : ''}${esc(parts.flatMap(p => workWords(job.groups[i],p,true)).join(', '))}</p>` : '').join('');
@@ -217,7 +217,7 @@ export function summaryHtml(job, prop, { print = false } = {}) {
   const root = job.root, s = job.settings, B = ws.data.settings.business || {};
   const standalone = !job.groups;
   const groups = job.groups || [job];
-  const rooms = byRoom({ groups });
+  const rooms = selectedDocumentRooms({ groups });
   const items = job.itemCost.likely;
   const groupColumns = print ? 2 : 3;
   const cells = part => {

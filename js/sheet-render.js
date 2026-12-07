@@ -279,6 +279,12 @@ async function renderNow(prop, v, width, height, context) {
         const p = sectionPlane(v);
         clip = [new THREE.Plane(new THREE.Vector3(...p.normal), p.constant)];
         if (v.depth > 0) clip.push(new THREE.Plane(new THREE.Vector3(...p.normal).negate(), -p.constant + v.depth));
+        if (v.limitToLine) {
+          const { ux, uy } = lineFrame(v), [ax, ay, bx, by] = v.line;
+          const along = new THREE.Vector3(ux, 0, uy);
+          clip.push(new THREE.Plane(along, -ux * ax - uy * ay),
+            new THREE.Plane(along.clone().negate(), ux * bx + uy * by));
+        }
       }
     }
     camera.up.set(...f.up);
@@ -310,10 +316,11 @@ export function planVectorSvg(prop, v, settings) {
   const cut = Math.min(v.cut, H - 0.01);
   // Room fills and labels under the walls.
   const rooms = roomsOn(prop, lvl.id);
+  const highlight = v.highlightRoomIds && new Set(v.highlightRoomIds);
   if (v.layers.rooms) {
     for (const r of rooms) {
       if (!r.pts || r.pts.length < 3) continue;
-      out.push(`<polygon points="${r.pts.map(([x, y]) => n3(m.X(x)) + ',' + n3(m.Y(y))).join(' ')}" fill="${v.layers.model ? 'none' : '#f6f4ef'}" stroke="none"/>`);
+      out.push(`<polygon points="${r.pts.map(([x, y]) => n3(m.X(x)) + ',' + n3(m.Y(y))).join(' ')}" fill="${v.layers.model ? 'none' : highlight?.has(r.id) ? '#ddeae2' : highlight ? '#fafaf8' : '#f6f4ef'}" stroke="none"/>`);
     }
   }
   // Walls cut at the cut height: solid poché.
@@ -383,10 +390,13 @@ export function planVectorSvg(prop, v, settings) {
   if (v.layers.rooms) {
     for (const r of rooms) {
       if (!r.pts || r.pts.length < 3) continue;
+      if (highlight && !highlight.has(r.id)) continue;
+      // The PDF renderer strokes SVG text over its fill. Vector plan labels have light paper behind them.
+      const halo = v.layers.model ? ' stroke="#fff" stroke-width="2.4" paint-order="stroke"' : '';
       const { x: cx, y: cy } = roomInteriorPoint(r.pts);
       const x = m.X(cx), y = m.Y(cy);
-      out.push(`<text x="${n3(x)}" y="${n3(y)}" text-anchor="middle" font-size="7.5" font-weight="700" font-family="Helvetica, Arial, sans-serif" fill="#111" stroke="#fff" stroke-width="2.4" paint-order="stroke">${escapeHtml((r.name || 'Room').toUpperCase())}</text>`,
-        `<text x="${n3(x)}" y="${n3(y + 9)}" text-anchor="middle" font-size="6.5" font-family="Helvetica, Arial, sans-serif" fill="#333" stroke="#fff" stroke-width="2.4" paint-order="stroke">${escapeHtml(fmtArea(Math.abs(polyArea(r.pts)), settings))}</text>`);
+      out.push(`<text x="${n3(x)}" y="${n3(y)}" text-anchor="middle" font-size="7.5" font-weight="700" font-family="Helvetica, Arial, sans-serif" fill="#111"${halo}>${escapeHtml((r.name || 'Room').toUpperCase())}</text>`,
+        `<text x="${n3(x)}" y="${n3(y + 9)}" text-anchor="middle" font-size="6.5" font-family="Helvetica, Arial, sans-serif" fill="#333"${halo}>${escapeHtml(fmtArea(Math.abs(polyArea(r.pts)), settings))}</text>`);
     }
   }
   return out.join('');

@@ -39,7 +39,6 @@ const job = () => page.evaluate(async () => {
   return { price: j.price.likely, cost: j.cost.likely, covered: j.covered.length, hours: j.hours.likely, pieces: j.rooms.reduce((n, r) => n + r.pieces, 0), days: j.schedule.days,
     materials: j.materials - j.consumables, consumables: j.consumables, discount: j.discount.likely, tax: j.tax, before: j.cost.likely + j.contingency.likely + j.markup.likely, labor: j.labor.likely, cents, supplies: j.supplies };
 });
-const money = v => page.evaluate(v => import('/js/store.js').then(s => s.fmtMoney(v)), v);
 
 try {
   await page.goto(url + '/#/estimate');
@@ -76,7 +75,7 @@ try {
   await page.waitForSelector('.es-head h1');
   const j0 = await job();
   check(j0.pieces >= 4 && j0.hours > 0 && j0.covered === 1, `the study's baseboard is ${j0.pieces} pieces and ${j0.hours.toFixed(1)} hours; the old boards item is counted once`);
-  check((await page.locator('.es-rooms tfoot td[data-d="cell:*|price"]').textContent()) === await money(j0.price) && await page.locator('.es-figs').count() === 0, 'the price totals the rooms table, with no figure boxes above it');
+  check((await page.locator('.es-rooms tfoot td[data-d="cell:*|price"]').textContent()) === j0.cents && await page.locator('.es-figs').count() === 0, 'the price totals the rooms table, with no figure boxes above it');
   check(await page.locator('#rail a[data-view="estimate"].active').count() === 1, 'the ESTIMATE tab is lit');
   await page.click('tr[data-room="p-study"] td:first-child');
   await page.locator('.es-open .ev-pc[data-d^="piece:"]').first().waitFor();
@@ -367,6 +366,42 @@ try {
   await page.goto(url + '/#/documents?job');
   await page.locator('[data-doc="summary"]').click();
   check(!(await page.locator('.jd').textContent()).includes('Window and door trim'), 'parked casing is absent from Documents');
+
+  console.log('\n[estimate] returning from an alternative opens the checked scope');
+  await page.evaluate(async () => {
+    const s = await import('/js/store.js');
+    s.projectById('p-trim').alternativeGroup = 'trim-options';
+    const alternative = s.projectById('p-casing');
+    alternative.alternativeGroup = 'trim-options';
+    alternative.status = 'planned';
+    s.activeProperty().programBrief = 'Keep the study trim simple.';
+    s.touch();
+  });
+  await page.locator('#rail [data-view="estimate"]').click();
+  await page.getByRole('heading', {name: 'Current selection'}).waitFor();
+  const selectedList = page.getByRole('region', {name: 'Selected scope'});
+  check((await selectedList.textContent()).includes('Keep the study trim simple.'), 'the current estimate shows the saved client brief');
+  await page.locator('.es-nav [data-job="p-casing"]').click();
+  check((await page.locator('.es-kicker').textContent()).includes('Option preview'), 'inspecting a parked option identifies it as a preview');
+  check(await page.locator('[data-jf="status"]').inputValue() === 'planned', 'a planned option shows its saved status');
+  const headersFit = await page.locator('.es-rooms th').evaluateAll(headers => headers.every(header => {
+    const range = document.createRange();
+    range.selectNodeContents(header);
+    const bounds = header.getBoundingClientRect();
+    return [...range.getClientRects()].every(rect => rect.width === 0 || rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
+  }));
+  check(headersFit, 'each room table heading fits its own column');
+  await page.locator('#rail [data-view="schedule"]').click();
+  await page.locator('#rail [data-view="estimate"]').click();
+  await page.getByRole('heading', {name: 'Current selection'}).waitFor();
+  check(!(await selectedList.locator('ul').textContent()).includes('Window and door trim'), 'an inspected alternative stays outside the selected list');
+  await page.locator('.es-nav [data-sel="p-casing"]').check();
+  await until(async () => !(await page.locator('.es-nav [data-sel="p-trim"]').isChecked()), 'the competing option to clear');
+  const expected = await selectedList.locator('strong').textContent();
+  check((await selectedList.locator('ul').textContent()).includes('Window and door trim'), 'the checked replacement appears in the selected list');
+  await page.getByRole('link', {name: 'PROJECT SUMMARY'}).click();
+  await page.locator('.jd-paper').getByText(expected, {exact: true}).first().waitFor();
+  check(true, 'Project Documents shows the same selected total to the cent');
 
   check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log('\nESTIMATE: all checks passed');

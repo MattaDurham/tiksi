@@ -20,6 +20,7 @@
 .dc-row.active { background: var(--accent-soft); border-color: rgba(232, 151, 58, 0.25); }
 .dc-row.active b { color: var(--accent); }
 .dc-row:disabled { opacity: 0.5; cursor: default; }
+html.touch #view .dc-row { min-height: 44px; }
 .dc-sheet-row { display: flex; align-items: center; gap: 2px; }
 .dc-sheet-row .dc-row { flex: 1; min-width: 0; }
 .dc-sheet-row.active .dc-row { background: var(--accent-soft); border-color: rgba(232, 151, 58, 0.25); }
@@ -73,6 +74,7 @@
 .dc-btn-grid .btn:first-child { grid-column: 1 / -1; }
 .dc-btn-row { display: flex; gap: 6px; margin-top: 6px; }
 .dc-line { font-size: 10.5px; margin: 8px 0; line-height: 1.45; }
+.dc-current-price { margin: 6px 0 10px; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dc-adjusting { font-size: 11px; color: #6aa8ff; margin: -4px 0 10px; }
 .dc-revs { list-style: none; font-size: 11.5px; color: var(--dim); display: flex; flex-direction: column; gap: 4px; }
 .dc-revs b { color: var(--ink); margin-right: 4px; }

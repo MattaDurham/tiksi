@@ -149,6 +149,9 @@ async function boot() {
   bindLinkIntake();
 
   window.addEventListener('hashchange', route);
+  if (!location.hash && activeProperty()?.launchView === 'estimate') {
+    history.replaceState(null, '', '#/estimate?program');
+  }
   route();
 }
 
@@ -212,7 +215,7 @@ function unmountCurrent() {
 
 function route() {
   // Views may carry a query (#/model?pin=<photoId>); the view reads it from location.hash itself.
-  // Every device opens on the model. PLAN is gone; an old #/plan address (a bookmark, a link
+  // The default view is the model. PLAN is gone; an old #/plan address (a bookmark, a link
   // from a scope item) opens MODEL with the same query, so #/plan?select=<id> still selects.
   if (/^#\/plan(?=$|\?)/.test(location.hash)) history.replaceState(null, '', location.hash.replace(/^#\/plan/, '#/model'));
   const name = (location.hash.replace(/^#\//, '').split('?')[0] || 'model');
@@ -469,7 +472,9 @@ function openFileMenu(initialTab = 'project', selected) {
       <p class="note">What goes to the client (the one-pager, the proposal, the client page) is in DOCUMENTS › SEND.</p></section>
     <section data-file-panel="capture" hidden><h3>Bring your room into Tiksi</h3><p>Choose photos, a walk-through video, a scan, a 3D model or a saved project. Imported projects add or update properties here.</p><button class="btn primary" data-capture-open>CHOOSE FILES…</button><button class="btn" data-polycam>POLYCAM LINK</button><button class="btn" data-photo3d>PHOTOS → 3D</button></section>
     <section data-file-panel="exchange" hidden data-file-exchange></section>
-    <section data-file-panel="settings" hidden><h3>Display</h3><div class="file-units"><span id="file-units-label">Units</span><div class="seg" role="group" aria-labelledby="file-units-label"><button type="button" class="seg-btn" data-units-choice="imperial">INCHES</button><button type="button" class="seg-btn" data-units-choice="metric">MILLIMETRES</button></div></div><label>Precision <select data-file-precision></select></label><p data-units-example></p><div data-unavailable-list></div><h3>Where this project is kept</h3><p data-own-folder-label></p><div class="file-actions"><button class="btn primary" data-own-folder-link>CHOOSE FOLDER</button><button class="btn" data-folder-open>OPEN FROM FOLDER</button><button class="btn" data-own-folder-unlink>STOP KEEPING IT IN A FOLDER</button></div>
+    <section data-file-panel="settings" hidden><h3>Display</h3><div class="file-units"><span id="file-units-label">Units</span><div class="seg" role="group" aria-labelledby="file-units-label"><button type="button" class="seg-btn" data-units-choice="imperial">INCHES</button><button type="button" class="seg-btn" data-units-choice="metric">MILLIMETRES</button></div></div><label>Precision <select data-file-precision></select></label><p data-units-example></p>
+      ${prop ? `<label>Open this property in <select data-launch-view><option value="model">Model</option><option value="estimate" ${prop.launchView === 'estimate' ? 'selected' : ''}>Estimate · Current selection</option></select></label>` : ''}
+      <div data-unavailable-list></div><h3>Where this project is kept</h3><p data-own-folder-label></p><div class="file-actions"><button class="btn primary" data-own-folder-link>CHOOSE FOLDER</button><button class="btn" data-folder-open>OPEN FROM FOLDER</button><button class="btn" data-own-folder-unlink>STOP KEEPING IT IN A FOLDER</button></div>
       <label>Keep a SketchUp mirror (.skp) beside each project <input type="checkbox" data-mirror-on></label><p data-mirror-label></p>
       <details><summary>Workspace backup & maintenance</summary><details data-agent-onboarding><summary>Onboard with a coding agent</summary><p>Open Claude or Codex with the Tiksi checkout and your site-visit folder. Paste this prompt and add what you want to produce.</p><textarea readonly rows="5" aria-label="Property onboarding prompt" data-agent-prompt></textarea><button class="btn" data-agent-copy>COPY PROMPT</button></details><h3>Projects without their own folder</h3><p data-folder-label></p><div class="file-actions"><button class="btn" data-folder-link>KEEP THEM IN ONE FOLDER</button><button class="btn" data-folder-unlink>UNLINK</button></div><p>Project saves are usually enough. A workspace backup carries every property.</p><button class="btn" data-workspace-save>SAVE WORKSPACE BACKUP</button><button class="btn" data-demo>ADD DEMO PROJECTS</button><button class="btn" data-storage>CLEAN UNUSED STORAGE</button><div data-mac-cleanup hidden><button class="btn" data-mac-cleanup-list>CLEAN UNUSED STORAGE ON THE MAC</button><p data-mac-cleanup-plan></p><button class="btn" data-mac-cleanup-remove hidden>REMOVE</button></div><p>Replace workspace is available only when you intentionally want to restore a full backup.</p><button class="btn" data-workspace-replace>REPLACE FROM BACKUP…</button></details></section>
     <p role="status" data-file-status></p><input type="file" data-any-file hidden multiple accept=".tiksi,.json,${SCAN_ACCEPT},.c4d,.max,.ma,.mb,.rfa,.dwf,.mtl,.bin,.tga,.jpg,.jpeg,.png,.webp,.heic,.heif,.tif,.tiff,.avif,.mp4,.mov,.m4v"><input type="file" data-replace-file hidden accept=".json,.zip,.tiksi">`;
@@ -563,6 +568,10 @@ function openFileMenu(initialTab = 'project', selected) {
     dialog.querySelector('[data-units-example]').textContent='Lengths show like '+fmtLen(0.8509)+' and '+fmtLen(3.81)+', to the nearest '+precisionLabel()+'. Areas show in '+(metric?'square metres.':'square feet.');
   };
   dialog.querySelectorAll('[data-units-choice]').forEach(b=>b.onclick=()=>{if(ws.data.settings.units===b.dataset.unitsChoice)return;ws.data.settings.units=b.dataset.unitsChoice;touch();showUnits();remountView();});
+  dialog.querySelector('[data-launch-view]')?.addEventListener('change', e => {
+    prop.launchView = e.target.value === 'estimate' ? 'estimate' : 'model';
+    touch();
+  });
   dialog.querySelector('[data-file-precision]').onchange=e=>{ws.data.settings[units()==='metric'?'mmPrecision':'inchPrecision']=Number(e.target.value);touch();showUnits();remountView();};
   showUnits();
   on('[data-folder-link]',()=>run(async()=>{

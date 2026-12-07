@@ -7,10 +7,14 @@ import { photoBytes } from './photos-store.js';
 import { sha256 } from './sha256.js';
 import { syncProgramTags } from './program-tags.js';
 import { sheetSvg } from './sheet-compose.js';
+import { workingDrawingSet, workingSetId } from './working-drawing-set.js';
 
 export function drawingInputs(data, propertyId, setId) {
   const slice = projectSlice(propertyId, data);
-  const current = slice?.properties[0], set = current?.docSets?.find(s => s.id === setId);
+  const current = slice?.properties[0];
+  if (!current) return null;
+  const saved = current.docSets?.find(s => s.id === setId);
+  const set = setId === workingSetId(current) ? workingDrawingSet(current, saved, data) : saved;
   if (!set) return null;
   const keys = ['id', 'name', 'address', 'wallHeight', 'walls', 'openings', 'openingMarks', 'rooms', 'fixtures', 'trims',
     'tagOf', 'tags', 'tagDefaults', 'tagUntaggedVisible', 'programTags', 'hidden', 'phaseOf', 'phaseShown'];
@@ -75,7 +79,7 @@ export async function captureDrawing(data, propertyId, setId) {
 
 export function drawingProblems(drawing) {
   const { property, set, schedules } = drawing;
-  const problems = [];
+  const problems = [...(set.issueWarnings || [])];
   const warn = (s, v, message) => problems.push([s?.number, v?.title, message].filter(Boolean).join(' · '));
   if (!set.sheets.length) warn(null, null, 'Add a sheet before issuing the set.');
   for (const [mark, ids] of duplicateOpeningMarks(property)) warn(null, null, 'Opening mark ' + mark + ' is assigned more than once (' + ids.join(', ') + ').');

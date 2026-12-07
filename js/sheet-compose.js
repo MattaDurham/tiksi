@@ -6,6 +6,7 @@ import { scopeEstimate, jobSettings } from './job.js';
 import { openingSchedule } from './opening-schedule.js';
 import { paperOf, drawingArea, scaleLabel, TITLE_BLOCK_W, MARGIN, SCHEDULE_SOURCES, viewportProblems, planCallouts } from './doc-sets.js';
 import { planVectorSvg, planMarksSvg } from './sheet-render.js';
+import { fabricationSvg } from './fabrication-viewport.js';
 
 const PT = 72;
 const FONT = 'Helvetica, Arial, sans-serif';
@@ -120,7 +121,7 @@ export function textSvg(v, problem) {
   if (all.some(line => textWidth(line, size) > W)) problem?.('Make the text box wider to fit its longest word.');
   const fits = Math.max(0, Math.floor((H - size) / lh) + 1);
   const shown = all.length > fits ? all.slice(0, Math.max(0, fits - 1)) : all;
-  const out = shown.map((l, i) => text(0, size + i * lh, l, { size, weight: i === 0 && /^[A-Z0-9 ,.'-]{3,}$/.test(l) ? 700 : 400 }));
+  const out = shown.map((l, i) => text(v.textAlign === 'right' ? W : 0, size + i * lh, l, { size, anchor: v.textAlign === 'right' ? 'end' : 'start', weight: i === 0 && /^[A-Z0-9 ,.'-]{3,}$/.test(l) ? 700 : 400 }));
   if (shown.length < all.length) {
     const more = all.length - shown.length;
     problem?.('Make the text box taller to fit ' + more + ' more lines.');
@@ -158,20 +159,25 @@ function titleBlock(prop, set, sheet, paper, opts) {
   // Revisions and the sheet number sit at the bottom, as on a printed title block.
   const bottom = Y + Hd;
   const revs = set.revisions.slice(-5);
-  let ry = bottom - 92 - revs.length * 9 - 14;
+  let ry = bottom - 92 - Math.max(1, revs.length) * 9 - 14;
   if (cy > ry) opts.problem?.('Title block notes overlap the revision history.');
   out.push(`<line x1="${n2(X)}" y1="${n2(ry)}" x2="${n2(X + Wd)}" y2="${n2(ry)}" stroke="#111" stroke-width="0.5"/>`);
-  out.push(text(X + pad, ry + 10, 'REVISIONS', { size: 5.5, weight: 700, fill: '#666' }));
+  out.push(text(X + pad, ry + 10, opts.working ? 'SAVED ISSUES' : 'REVISIONS', { size: 5.5, weight: 700, fill: '#666' }));
   ry += 12;
   if (!revs.length) out.push(text(X + pad, ry + 7, 'None saved yet', { size: 6.5, fill: '#777' }));
-  for (const r of revs) { out.push(text(X + pad, ry + 7, r.n + '   ' + r.date + '   ' + fit(r.note || 'Issued', 6.5, Wd - 2 * pad - 60), { size: 6.5 })); ry += 9; }
+  for (const r of revs) {
+    const issue = [r.n, r.date];
+    if (!opts.working) issue.push(fit(r.note || 'Issued', 6.5, Wd - 2 * pad - 60));
+    out.push(text(X + pad, ry + 7, issue.join('   '), { size: 6.5 }));
+    ry += 9;
+  }
   const by = bottom - 92;
   out.push(`<line x1="${n2(X)}" y1="${n2(by)}" x2="${n2(X + Wd)}" y2="${n2(by)}" stroke="#111" stroke-width="1"/>`);
   out.push(text(X + pad, by + 12, 'SHEET TITLE', { size: 5.5, weight: 700, fill: '#666' }));
   const title = wrapText(sheet.title, 9, Wd - 2 * pad);
   if (title.length > 2 || title.some(line => textWidth(line, 9) > Wd - 2 * pad)) opts.problem?.('Shorten the sheet title to fit the title block.');
   title.slice(0, 2).forEach((l, i) => out.push(text(X + pad, by + 24 + i * 11, l, { size: 9, weight: 700 })));
-  out.push(text(X + pad, by + 56, 'DATE  ' + (opts.date || ''), { size: 6 }), text(X + pad, by + 66, 'REVISION  ' + (opts.draft ? 'DRAFT' : rev ? rev.n : '-'), { size: 6 }));
+  out.push(text(X + pad, by + 56, 'DATE  ' + (opts.date || ''), { size: 6 }), text(X + pad, by + 66, 'REVISION  ' + (opts.draft ? 'DRAFT' : opts.working ? 'WORKING' : rev ? rev.n : '-'), { size: 6 }));
   out.push(text(X + Wd - pad, by + 82, sheet.number, { size: 24, weight: 700, anchor: 'end' }));
   out.push(text(X + pad, by + 82, 'SHEET ' + (opts.index + 1) + ' OF ' + opts.count, { size: 6, fill: '#444' }));
   return out.join('');
@@ -225,7 +231,13 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
     let body = '';
     const report = opts.problem && (message => opts.problem(message, v));
     if (v.kind === 'schedule') body = scheduleSvg(prop, v, data, report);
-    else if (v.kind === 'text') body = textSvg(v, report);
+    else if (v.kind === 'fabrication') body = fabricationSvg(v, links, esc);
+    else if (v.kind === 'text') {
+      body = textSvg(v, report);
+      if (v.targetViewportId && set.sheets.some(s => s.viewports.some(target => target.id === v.targetViewportId))) {
+        links.push({x:v.x * PT, y:v.y * PT, w:vw, h:vh, targetId:v.targetViewportId, label:v.text});
+      }
+    }
     else {
       const href = img && safeImageHref(img.href);
       if (href) body += `<image href="${esc(href)}" x="0" y="0" width="${n2(vw)}" height="${n2(vh)}" preserveAspectRatio="${v.kind === 'image' || v.crop ? 'xMidYMid meet' : 'none'}"/>`;
@@ -234,11 +246,12 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
       if (!img && opts.screen && v.kind !== 'plan') body += text(vw / 2, vh / 2, 'Rendering…', { size: 8, anchor: 'middle', fill: '#999' });
       if (problem) body += text(4, vh - 5, problem, { size: 6, fill: '#a33' });
     }
-    const sel = opts.screen && opts.selectedId === v.id;
+    const editing = opts.screen && !opts.working;
+    const sel = editing && opts.selectedId === v.id;
     const hitRect = (stroke, width, dash) => `<rect class="dc-vp-hit" data-vp="${esc(v.id)}" x="0" y="0" width="${n2(vw)}" height="${n2(vh)}" fill="transparent" stroke="${stroke}" stroke-width="${width}" ${dash ? 'stroke-dasharray="3 3"' : ''}/>`;
     parts.push(`<g data-vp-group="${esc(v.id)}" transform="translate(${n2(v.x * PT)} ${n2(v.y * PT)})">
       <clipPath id="${clip}"><rect x="0" y="0" width="${n2(vw)}" height="${n2(vh)}"/></clipPath>
-      <g clip-path="url(#${clip})">${body}</g>${label(v)}${opts.screen && !sel ? hitRect('rgba(0,0,0,0.12)', 0.6, true) : ''}</g>`);
+      <g clip-path="url(#${clip})">${body}</g>${label(v)}${editing && !sel ? hitRect('rgba(0,0,0,0.12)', 0.6, true) : ''}</g>`);
     // The selected view's frame and corner handle go on top of every other view, so a view
     // overlapping it never hides the handle.
     if (sel) {
@@ -253,6 +266,10 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
   }
   parts.push(overlay);
   if (opts.screen) for (const l of links) {
+    if (l.url) {
+      parts.push(`<a href="${esc(l.url)}" target="_blank" rel="noopener" aria-label="Open listing for ${esc(l.label)}"><title>Open supplier listing</title><rect x="${n2(l.x)}" y="${n2(l.y)}" width="${n2(l.w)}" height="${n2(l.h)}" fill="transparent" cursor="pointer"/></a>`);
+      continue;
+    }
     parts.push(`<g data-callout="${esc(l.targetId)}" role="link" tabindex="0" aria-label="Open drawing ${esc(l.label)}"><title>Open drawing ${esc(l.label)}</title><rect x="${n2(l.x)}" y="${n2(l.y)}" width="${n2(l.w)}" height="${n2(l.h)}" fill="transparent" cursor="pointer"/></g>`);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${n2(W)} ${n2(H)}" width="${n2(W)}" height="${n2(H)}">${parts.join('')}</svg>`;
