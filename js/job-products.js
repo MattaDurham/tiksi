@@ -6,7 +6,7 @@
 // Records are matched by `trimStock` ("<catalog id>@<inches>" or "<catalog id>@foot"), kept with the
 // property (propertyIds) and made only by ensureBoardProducts, from ESTIMATE.
 
-import { ws } from './store.js';
+import { activeProperty, projectSlice, uid, ws } from './store.js';
 import { catalogItem } from './trim-catalog.js';
 import { ESTIMATE_DATA } from './estimate-data.js';
 import { stockInches } from './trim-estimate.js';
@@ -36,16 +36,68 @@ export function storeItems(pid) {
   return out;
 }
 
-export const productForKey = key => (ws.data.products || []).find(p => p.trimStock === key) || null;
-
-// The record a board of this moulding and length was bought as (a cut by the foot: the foot item).
-export function productForBoard(pid, lenIn, how) {
-  const items = storeItems(pid);
-  const hit = how === 'foot' ? items.find(i => i.how === 'foot') : items.find(i => i.lenIn != null && Math.abs(i.lenIn - lenIn) < 0.01) || items[0];
-  return hit ? { item: hit, record: productForKey(hit.key) } : { item: null, record: null };
+function propertyId(prop) {
+  if (prop === undefined) return ws.data?.properties?.length ? activeProperty()?.id : null;
+  return typeof prop === 'string' ? prop : prop?.id;
 }
 
-function recordFor(it, prop) {
+function hasProjectLinks(record) {
+  return record.itemIds?.length > 0 || record.materialIds?.length > 0;
+}
+
+function stockPriority(record, id, linkedHere) {
+  const owners = record.propertyIds;
+  if (!owners?.length) {
+    if (hasProjectLinks(record)) return linkedHere().has(record.id) ? 2 : 0;
+    return 1;
+  }
+  if (!owners.includes(id)) return 0;
+  return owners.length === 1 ? 3 : 2;
+}
+
+// A property's own record takes precedence over a shared record and the unassigned catalog.
+function stockRecords(id, key) {
+  const records = new Map();
+  // Older records may carry only scope or material links. Use the project-file membership
+  // rules for those records, leaving truly unassigned products available as catalog stock.
+  let linked;
+  const linkedHere = () => {
+    if (!linked) {
+      const products = id && ws.data?.properties?.length ? projectSlice(id)?.products : null;
+      linked = new Set((products || []).map(p => p.id));
+    }
+    return linked;
+  };
+  for (const record of ws.data?.products || []) {
+    if (typeof record.trimStock !== 'string' || (key !== undefined && record.trimStock !== key)) continue;
+    const rank = stockPriority(record, id, linkedHere), previous = records.get(record.trimStock);
+    if (rank && (!previous || rank > stockPriority(previous, id, linkedHere))) records.set(record.trimStock, record);
+  }
+  return records;
+}
+
+export function productForKey(key, prop) {
+  return stockRecords(propertyId(prop), key).get(key) || null;
+}
+
+// The record a board of this moulding and length was bought as (a cut by the foot: the foot item).
+export function productForBoard(pid, lenIn, how, prop) {
+  const items = storeItems(pid);
+  const hit = how === 'foot' ? items.find(i => i.how === 'foot') : items.find(i => i.lenIn != null && Math.abs(i.lenIn - lenIn) < 0.01) || items[0];
+  return hit ? { item: hit, record: productForKey(hit.key, prop) } : { item: null, record: null };
+}
+
+// Match the unit printed on a catalog card (including the store length or pack), so a different
+// length of the same profile cannot change the displayed unit price.
+export function catalogStock(c, prop) {
+  const items = storeItems(c.id), length = stockInches(c), perFoot = c.priceUnit === 'per linear foot';
+  const item = items.find(it => perFoot ? it.how === 'foot' : it.how === 'length' && it.lenIn === length)
+    || items.find(it => it.key === c.id + '@each');
+  const record = item && productForKey(item.key, prop);
+  return { record, price: Number(record?.price) > 0 ? Number(record.price) : c.price };
+}
+
+function recordFor(it) {
   const c = catalogItem(it.pid);
   const len = it.how === 'foot' ? 'cut to length by the foot' : it.lenIn != null ? feetInches(it.lenIn) + ' board' : '';
   return {
@@ -54,7 +106,7 @@ function recordFor(it, prop) {
     url: it.url, manufacturerUrl: '', price: it.price, unit: it.unit, imageUrl: '', itemIds: [], documents: [],
     specs: [c.size, c.material, c.finish, c.title].filter(Boolean).join('. '),
     notes: [it.item ? `${c.store}: ${it.item}.` : '', c.evidence || '', (STOCK[it.pid] || {}).evidence || ''].filter(Boolean).join(' '),
-    confidence: 'identified', trimStock: it.key, propertyIds: prop ? [prop.id] : [],
+    confidence: 'identified', trimStock: it.key, propertyIds: [],
     priceSourceUrl: it.url, priceCheckedAt: it.seen,
     priceHistory: [{ price: it.price, unit: it.unit, sourceUrl: it.url, checkedAt: it.seen, how: 'store page, trim research' }],
   };
@@ -63,15 +115,18 @@ function recordFor(it, prop) {
 // Attach catalog stock to the property, preserving prices already kept in PRODUCTS.
 export function registerTrimItems(items, prop) {
   let changed = 0;
+  const id = propertyId(prop), records = stockRecords(id);
   for (const it of items) {
-    const record = productForKey(it.key);
-    if (!record) {
-      ws.data.products.push(recordFor(it, prop));
-      changed++;
-    } else if (prop && !record.propertyIds?.includes(prop.id)) {
-      record.propertyIds = [...(record.propertyIds || []), prop.id];
-      changed++;
-    }
+    const existing = records.get(it.key);
+    if (existing && (!id || existing.propertyIds?.includes(id) || hasProjectLinks(existing))) continue;
+    // Preserve a verified catalog record for other properties when this one starts using it.
+    const record = existing ? structuredClone(existing) : recordFor(it);
+    // Properties authored in separate workspaces can later be opened together.
+    if (id || ws.data.products.some(p => p.id === record.id)) record.id = uid('prod');
+    record.propertyIds = id ? [id] : [];
+    ws.data.products.push(record);
+    records.set(it.key, record);
+    changed++;
   }
   return changed;
 }
@@ -93,10 +148,10 @@ export function ensureBoardProducts(trim, prop) {
 
 // The store prices PRODUCTS holds for the boards, for the trim math: { stock, priceOverrides } in
 // trim-estimate.js's settings shape. A record's price wins over the research data's.
-export function boardPrices() {
+export function boardPrices(prop) {
   const stock = {}, priceOverrides = {};
-  const recs = (ws.data.products || []).filter(p => typeof p.trimStock === 'string' && Number(p.price) > 0);
-  for (const r of recs) {
+  for (const r of stockRecords(propertyId(prop)).values()) {
+    if (!(Number(r.price) > 0)) continue;
     const [pid, at] = r.trimStock.split('@'), c = catalogItem(pid);
     if (!c) continue;
     const d = STOCK[pid];

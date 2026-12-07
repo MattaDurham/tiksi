@@ -98,7 +98,7 @@ export function makeId(prefix) {
 
 export function newSet(name, extra) {
   return normalizeSet(Object.assign({ id: makeId('dset'), name: name || 'Drawing set', paper: DEFAULT_PAPER, orientation: 'landscape',
-    titleBlock: { client: '', drawnBy: '', notes: '' }, revisions: [], sheets: [newSheet('A1', 'Plan')] }, extra));
+    includeProposalAppendix: true, titleBlock: { client: '', drawnBy: '', notes: '' }, revisions: [], sheets: [newSheet('A1', 'Plan')] }, extra));
 }
 
 export function newSheet(number, title) {
@@ -202,6 +202,7 @@ export function normalizeSet(s) {
     name: str(s.name, 'Drawing set').slice(0, 120),
     paper: PAPERS.some(p => p.id === s.paper) ? s.paper : DEFAULT_PAPER,
     orientation: s.orientation === 'portrait' ? 'portrait' : 'landscape',
+    ...(s.includeProposalAppendix === true ? { includeProposalAppendix: true } : {}),
     issueNote: str(s.issueNote).slice(0, 300),
     titleBlock: { client: str(tb.client).slice(0, 200), drawnBy: str(tb.drawnBy).slice(0, 120), notes: str(tb.notes).slice(0, 2000) },
     revisions: (Array.isArray(s.revisions) ? s.revisions : []).filter(r => r && fin(r.n)).map(r => ({
@@ -209,6 +210,14 @@ export function normalizeSet(s) {
       ...(Number.isSafeInteger(r.sourceRevision) && r.sourceRevision >= 0 ? { sourceRevision: r.sourceRevision } : {}),
       ...(typeof r.sourceHash === 'string' && /^[a-f0-9]{64}$/.test(r.sourceHash) ? { sourceHash: r.sourceHash } : {}),
       ...(typeof r.pdfHash === 'string' && /^[a-f0-9]{64}$/.test(r.pdfHash) ? { pdfHash: r.pdfHash } : {}),
+      ...(typeof r.issuedAt === 'string' && Number.isFinite(Date.parse(r.issuedAt)) ? { issuedAt: r.issuedAt } : {}),
+      ...(r.proposalSnapshot && Number.isInteger(r.proposalSnapshot.version) ? { proposalSnapshot: structuredClone(r.proposalSnapshot) } : {}),
+      ...(typeof r.proposalSnapshotHash === 'string' && /^[a-f0-9]{64}$/.test(r.proposalSnapshotHash) ? { proposalSnapshotHash: r.proposalSnapshotHash } : {}),
+      ...(['issued-working-selection', 'issued-proposal-appendix'].includes(r.proposalSnapshotAuthority) ? { proposalSnapshotAuthority: r.proposalSnapshotAuthority } : {}),
+      ...(r.comparedTo && ['sent', 'saved'].includes(r.comparedTo.kind) ? { comparedTo: {
+        kind: r.comparedTo.kind, label: str(r.comparedTo.label), date: str(r.comparedTo.date),
+        documentId: str(r.comparedTo.documentId), pdfHash: str(r.comparedTo.pdfHash),
+      } } : {}),
       ...(r.openingMarks && typeof r.openingMarks === 'object' ? { openingMarks: Object.fromEntries(Object.entries(r.openingMarks)
         .filter(([id, mark]) => ID_RE.test(id) && typeof mark === 'string' && /^[DW][1-9][0-9]{0,8}$/.test(mark))) } : {}),
       ...(Array.isArray(r.sheets) ? { sheets: r.sheets.filter(sh => sh && typeof sh.id === 'string').map(sh => ({ id: sh.id, number: str(sh.number) })) } : {}),

@@ -29,6 +29,7 @@ import { restoreProjectEdit } from './project-history.js';
 import { showInModel, modelBeside } from './model-focus.js';
 import { printSheet } from './print-sheet.js';
 import { productPhoto } from './product-reference.js';
+import { safeUrl } from './material-identity.js';
 import { trimCutaway } from './trim-previews.js';
 import { icon } from './icons.js';
 
@@ -555,24 +556,24 @@ function goRoom(key, task) {
 }
 const ext = (href, text) => href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${text} ↗</a>` : '';
 // A moulding as bought: its store items (each a PRODUCTS record), what was read on the store pages.
-function productDetail(pid, t) {
+function productDetail(pid, t, propertyId) {
   const c = (t && t.catalog[pid]) || catalogItem(pid) || {};
   const b = t && t.buy.find(x => x.pid === pid), sale = (t && t.sale[pid]) || {};
   const items = storeItems(pid).filter(it => !b || (it.how === 'foot' ? b.lines.some(l => l.how === 'foot') : b.lines.some(l => l.how !== 'foot' && it.lenIn != null && Math.abs(l.lenIn - it.lenIn) < 0.01)) || it.lenIn == null);
   const row = it => {
-    const rec = productForKey(it.key), n = b ? b.lines.filter(l => it.how === 'foot' ? l.how === 'foot' : l.how !== 'foot' && Math.abs(l.lenIn - (it.lenIn || 0)) < 0.01).reduce((a, l) => a + l.order, 0) : 0;
+    const rec = productForKey(it.key, propertyId), n = b ? b.lines.filter(l => it.how === 'foot' ? l.how === 'foot' : l.how !== 'foot' && Math.abs(l.lenIn - (it.lenIn || 0)) < 0.01).reduce((a, l) => a + l.order, 0) : 0;
     const price = rec && Number(rec.price) > 0 ? Number(rec.price) : it.price;
-    return `<li><b>${it.how === 'foot' ? 'Cut by the foot' : it.lenIn != null ? feetInches(it.lenIn) + ' board' : 'Each'}</b>, ${m2(price)}${it.how === 'foot' ? ' a foot' : ''}${n ? ` · ${n} bought` : ''}<br><span class="note">${esc(it.item)}${rec && rec.priceCheckedAt ? ` · price seen ${esc(fmtDate(String(rec.priceCheckedAt).slice(0, 10)))}` : ''}</span><br>${ext(it.url, esc(c.store || 'Store') + ' page')}${rec ? ` · <a href="#/products?select=${encodeURIComponent(rec.id)}">In PRODUCTS</a>` : ''}</li>`;
+    return `<li><b>${it.how === 'foot' ? 'Cut by the foot' : it.lenIn != null ? feetInches(it.lenIn) + ' board' : 'Each'}</b>, ${m2(price)}${it.how === 'foot' ? ' a foot' : ''}${n ? ` · ${n} bought` : ''}<br><span class="note">${esc(it.item)}${rec && rec.priceCheckedAt ? ` · price seen ${esc(fmtDate(String(rec.priceCheckedAt).slice(0, 10)))}` : ''}</span><br>${ext(safeUrl(rec?.priceSourceUrl || rec?.url) || it.url, esc(c.store || 'Store') + ' page')}${rec ? ` · <a href="#/products?select=${encodeURIComponent(rec.id)}">In PRODUCTS</a>` : ''}</li>`;
   };
   return { kind: 'Product', title: esc(c.short || pid), sub: esc([c.brand, c.model, c.store].filter(Boolean).join(' · ')),
-    html: trimCutaway(c) + productPhoto(items.map(it => productForKey(it.key)).find(r => r?.imageUrl)) + kv([['Product', esc(c.title || '')], ['Size', esc(c.size || '')], ['Material', esc([c.material, c.finish].filter(Boolean).join(', '))], ['How it is sold', esc((b && b.soldText) || '')]])
+    html: trimCutaway(c) + productPhoto(items.map(it => productForKey(it.key, propertyId)).find(r => r?.imageUrl)) + kv([['Product', esc(c.title || '')], ['Size', esc(c.size || '')], ['Material', esc([c.material, c.finish].filter(Boolean).join(', '))], ['How it is sold', esc((b && b.soldText) || '')]])
       + `<h4>Bought as</h4><ul>${items.map(row).join('')}</ul>`
       + (b ? `<p class="note">${b.order} pieces, ${m2(b.ext)}${b.lines.some(l => l.spare) ? `, ${plural(b.lines.reduce((a, l) => a + l.spare, 0), 'spare')} included` : ''}.</p>` : '')
       + `<h4>Evidence</h4><p class="note">${esc([c.evidence, sale.evidence, sale.foot_checked, c.notes].filter(Boolean).join(' '))}</p>` };
 }
 function detail(key, job) {
   const i = key.indexOf(':'), kind = key.slice(0, i), id = key.slice(i + 1), t = job && job.trim && !job.trim.error ? job.trim : null, s = job ? job.settings : null;
-  if (kind === 'product') return productDetail(id, t);
+  if (kind === 'product') return productDetail(id, t, job?.root.propertyId);
   if (kind === 'task' && !job) {
     const task = [...(ESTIMATE_DATA.labor.tasks || []), ...(ESTIMATE_DATA.labor.tasks_extra || [])].find(x => x.id === id); if (!task) return null;
     return { kind: 'Labor', title: esc(task.label), sub: `${task.hours} hrs per ${esc(task.unit_one || task.unit)} (low ${task.low ?? task.hours}, high ${task.high ?? task.hours})`, html: `<h4>Where the time comes from</h4><p>${esc(task.basis || '')}</p><p class="note">${esc(task.source || '')}</p>` };
@@ -587,9 +588,10 @@ function detail(key, job) {
   }
   if (kind === 'stick' && t) {
     const b = t.boards.find(x => x.key === id); if (!b) return null;
+    const { item, record } = productForBoard(b.product, b.stockIn, b.how, job.root.propertyId);
     let svg = ''; try { svg = cutsHtml([b], b.wall, t, { fluid: true, lmax: b.stockIn }); } catch { /* none */ }
     return { kind: 'Board', title: esc(b.id) + ' · ' + esc(b.room), sub: `${esc(b.short)}, ${b.kit ? 'kit rail' : lenIn(b.stockIn)}${b.how === 'foot' ? ', cut to length at the store' : ''}, ${m2(b.price)}`,
-      html: trimCutaway(t.catalog[b.product]) + productPhoto(productForBoard(b.product, b.stockIn, b.how).record) + `<div class="es-cuts">${svg}</div>` + kv([['Moulding', link('product:' + b.product, esc(b.short))], ['Bought as', (() => { const { item, record } = productForBoard(b.product, b.stockIn, b.how); return item ? `${esc(item.item)}<br>${ext(item.url, 'Store page')}${record ? ` · <a href="#/products?select=${encodeURIComponent(record.id)}">In PRODUCTS</a>` : ''}` : ''; })()], ['Left over', b.drop > 1 / 32 ? lenIn(b.drop) + (b.drop < 12 ? ' waste' : ' offcut') : 'nothing']]) + `<h4>Cuts, longest first</h4><ul>${b.cuts.map(c => `<li>${link('piece:' + c.mark, esc(c.mark))} ${esc(c.name)}: <b>${lenIn(c.lin)}</b></li>`).join('')}</ul>` };
+      html: trimCutaway(t.catalog[b.product]) + productPhoto(record) + `<div class="es-cuts">${svg}</div>` + kv([['Moulding', link('product:' + b.product, esc(b.short))], ['Bought as', item ? `${esc(item.item)}<br>${ext(safeUrl(record?.priceSourceUrl || record?.url) || item.url, 'Store page')}${record ? ` · <a href="#/products?select=${encodeURIComponent(record.id)}">In PRODUCTS</a>` : ''}` : ''], ['Left over', b.drop > 1 / 32 ? lenIn(b.drop) + (b.drop < 12 ? ' waste' : ' offcut') : 'nothing']]) + `<h4>Cuts, longest first</h4><ul>${b.cuts.map(c => `<li>${link('piece:' + c.mark, esc(c.mark))} ${esc(c.name)}: <b>${lenIn(c.lin)}</b></li>`).join('')}</ul>` };
   }
   if (kind === 'task' && t) {
     const task = t.labor.taskById[id]; if (!task) return null;
@@ -914,9 +916,20 @@ function renderProgram(inner, prop, selection, amounts) {
       <td class="num">${m2(j.price.low)}</td><td class="num"><b>${m2(j.price.likely)}</b></td><td class="num">${m2(j.price.high)}</td><td class="num">${j.schedule.days || ''}</td></tr>`;
   }).join('');
   const left = cap - sel.likely;
+  const issue = prop.clientIssue;
+  const relatedId = issue?.workingPropertyId || prop.proposalBaseline?.restoredPropertyId;
+  const related = relatedId && d.properties.some(p => p.id === relatedId);
+  const compare = !issue && '<a class="btn small" href="#/documents?job&amp;doc=changes">CHANGE LOG</a>';
+  const relatedLink = related ? `<a class="btn small" data-related-property href="#/estimate?program&amp;property=${encodeURIComponent(relatedId)}">${issue ? 'OPEN WORKING PROJECT' : 'OPEN EMAILED PROJECT'}</a>` : '';
+  const sentFile = issue?.documentId && prop.photos?.some(p => p.id === issue.documentId)
+    ? `<a class="btn small" href="#/documents?file=${encodeURIComponent(issue.documentId)}">OPEN EMAILED PDF</a>` : '';
+  const displayedCents = selection.reduce((sum, job) => sum + Math.round(job.price.likely * 100), 0);
+  const rounding = Math.abs(displayedCents - Math.round(sel.likely * 100));
   inner.innerHTML = `<header class="es-head"><div class="es-kicker">${esc(prop.name)}</div><h1>Current selection</h1>
-    <div class="es-acts"><a class="btn small" href="#/documents">${icon('file')}DRAWINGS</a><a class="btn small" href="#/documents?job&amp;doc=summary">${icon('print')}PROJECT SUMMARY</a><button class="btn small" id="print-report">${icon('print')}PRINT REPORT</button></div></header>
+    ${issue?.date ? `<p>Client issue · ${esc(fmtDate(issue.date))}${issue.revision ? ' · Rev ' + esc(issue.revision) : ''}</p>` : ''}
+    <div class="es-acts"><a class="btn small" href="#/documents">${icon('file')}DRAWINGS</a><a class="btn small" href="#/documents?job&amp;doc=summary">${icon('print')}PROJECT SUMMARY</a>${compare || ''}${relatedLink}${sentFile}<button class="btn small" id="print-report">${icon('print')}PRINT REPORT</button></div></header>
     <section class="es-sec" aria-label="Selected scope">${scopeList ? `<ul class="es-selection">${scopeList}<li><b>${incomplete.length ? 'Selected subtotal' : 'Selected total'}</b><strong>${m2(sel.likely)}</strong></li></ul>` : '<p>No projects selected. Check a project or room to include it.</p>'}
+    ${rounding ? `<p class="note">The total uses unrounded project amounts. Rounding the projects individually gives a ${rounding}¢ difference.</p>` : ''}
     ${prop.programBrief ? `<div><h2>Client brief</h2><p>${esc(prop.programBrief)}</p></div>` : ''}${warning}</section>
     <section class="es-sec"><div class="es-sets"><label class="es-set"><span>Budget cap</span><span><input type="text" id="cap-input" value="${fm(cap)}" aria-label="Budget cap"></span><span id="cap-note" class="note ${capProblem ? 'bad' : ''}" ${capProblem ? 'role="alert"' : ''}>${capProblem ? esc(capProblem) : ''}</span></label></div></section>
     <section class="es-sec"><h2>Project options</h2><div class="es-tbl"><table class="es-t"><thead><tr><th></th><th>Project</th><th>Status</th><th class="num">Low</th><th class="num">Likely</th><th class="num">High</th><th class="num">Days</th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="note">No projects.</td></tr>'}</tbody>
@@ -924,6 +937,10 @@ function renderProgram(inner, prop, selection, amounts) {
       <tr class="${left < 0 ? 'over' : ''}"><td></td><td>${left < 0 ? 'Over the cap' : 'Left under the cap'}</td><td></td><td></td><td class="num ${left < 0 ? 'over' : 'under'}">${fm(Math.abs(left))}</td><td></td><td></td></tr></tfoot></table></div>
     <p class="note">Each option shows its price for all rooms. Checked rooms and project-wide work make up the selected total.</p></section>`;
   const capIn = inner.querySelector('#cap-input');
+  inner.querySelector('[data-related-property]')?.addEventListener('click', () => {
+    // Back from the linked version must reopen the property this estimate belongs to.
+    history.replaceState(null, '', '#/estimate?program&property=' + encodeURIComponent(prop.id));
+  });
   capIn.onchange = () => {
     const r = readMoney(capIn.value);
     if (Number.isNaN(r.value)) { capProblem = r.error + ' The cap is still ' + fm(cap) + '.'; render(true); return; }

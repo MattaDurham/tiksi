@@ -9,6 +9,7 @@
 import { escapeHtml, fmtMoney, activeProperty } from './store.js';
 import { TRIM_STYLES, STYLE_GROUPS, catalogInOrder } from './trims.js';
 import { catalogItem } from './trim-catalog.js';
+import { catalogStock } from './job-products.js';
 import { trimCutaway, trimElevation } from './trim-previews.js';
 import { sizeLabel, productCardHtml } from './trim-panel.js';
 import { bindComparisonMenu, comparisonMenu } from './trim-comparison-menu.js';
@@ -94,12 +95,13 @@ function renderGrid() {
     const head = p.style !== last ? `<div class="tc-group-head">${escapeHtml((TRIM_STYLES[p.style] || {}).label || p.style)}</div>` : '';
     last = p.style;
     const n = used.get(p.id) || 0;
+    const { price } = catalogStock(p);
     return `${head}<button type="button" class="mv-card tc-card${p.id === selectedId ? ' active' : ''}" draggable="true" data-id="${escapeHtml(p.id)}" title="${escapeHtml(p.title)}">
       <div class="tc-thumb">${trimCutaway(p)}${n ? `<span class="tc-used" title="Sections of this property made of it">${n}</span>` : ''}</div>
       <div class="mv-card-body">
         <div class="tc-name">${escapeHtml(p.short || p.title)}</div>
         <div class="tc-line">${escapeHtml(p.brand)} ${escapeHtml(p.model || '')} · ${escapeHtml(sizeLabel(p))}</div>
-        <div class="tc-line">${escapeHtml(p.store || '')}${p.price ? ' · ' + fmtMoney(p.price) + (p.priceUnit ? '/' + escapeHtml(p.priceUnit) : '') : ''}</div>
+        <div class="tc-line">${escapeHtml(p.store || '')}${price ? ' · ' + fmtMoney(price) + (p.priceUnit ? '/' + escapeHtml(p.priceUnit) : '') : ''}</div>
       </div>
     </button>`;
   }).join('') || '<p class="empty">Nothing in the catalog matches.</p>';

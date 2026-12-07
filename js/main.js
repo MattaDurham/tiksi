@@ -224,6 +224,13 @@ function route() {
   if (head === 'open' && openFromHash()) { if (!currentView) route(); return; }
   const view = VIEWS[name] || VIEWS.model;
   unmountCurrent();
+  const propertyId = new URLSearchParams(location.hash.split('?')[1]).get('property');
+  const property = propertyId && ws.data.properties.find(p => p.id === propertyId);
+  if (property && property.id !== activeProperty()?.id) {
+    closeBeside();
+    ws.data.settings.activePropertyId = property.id;
+    touch();
+  }
   currentName = VIEWS[name] ? TAB_OF[name] || name : 'model';
   currentView = view;
   const guideEntry = document.querySelector('.guide-entry');
@@ -237,7 +244,10 @@ function route() {
     const left = tab.offsetLeft - rail.offsetLeft;   // both measured from the top bar
     rail.scrollLeft = Math.max(0, Math.min(rail.scrollLeft, left - 8), left + tab.offsetWidth - rail.clientWidth + 8);
   }
-  openPage();
+  if (propertyId && !property) {
+    closeBeside();
+    document.getElementById('view').textContent = 'This project is unavailable in this workspace. Choose a project above to continue.';
+  } else openPage();
 }
 
 function remountView() {
@@ -425,6 +435,13 @@ function bindHistoryControls() {
 function bindTopbar() {
   const sel = document.getElementById('property-select');
   sel.onchange = () => {
+    const [page, query] = location.hash.split('?');
+    const params = new URLSearchParams(query);
+    if (params.has('property') || params.has('file')) {
+      params.set('property', sel.value);
+      params.delete('file');
+      history.replaceState(null, '', page + '?' + params);
+    }
     ws.data.settings.activePropertyId = sel.value;
     touch();
     remountView();

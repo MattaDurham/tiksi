@@ -187,7 +187,7 @@ export function trimOf(p, include, scenario) {
           if (typed[owner]) rooms[name] = typed[owner];
         }
         const inputs = { pieces, faces, rooms: names.map(name => ({ name })) };
-        const stock = boardPrices();
+        const stock = boardPrices(prop);
         value = estimateTrim({ ...inputs, settings: { laborRate: s.laborRate, contingency: 0, sparePerMoulding: s.sparePerMoulding,
           labor: { each: (s.who && s.who.each) || {}, rooms }, stock: stock.stock, priceOverrides: stock.priceOverrides, supplies: (root.job && root.job.supplies) || null } });
         value.labor.who = s.who;

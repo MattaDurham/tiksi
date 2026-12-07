@@ -139,9 +139,14 @@ export function save(skipPlanQueue = false) {
 
 // Standalone-browser issues use the same local workspace save and keep a baseline across rendering.
 export function localDrawingBaseline(propertyId, setId) {
-  const target = data => data?.properties?.find(p => p.id === propertyId)?.docSets?.find(s => s.id === setId);
-  const saved = target(JSON.parse(localStorage.getItem(LS_KEY)));
-  if (saved && !sameJson(saved.revisions, target(ws.data)?.revisions)) {
+  const property = data => data?.properties?.find(p => p.id === propertyId);
+  const disk = property(JSON.parse(localStorage.getItem(LS_KEY))), open = property(ws.data);
+  const revisions = p => p?.docSets?.find(s => s.id === setId)?.revisions || [];
+  const proposalIssues = p => (p?.docSets || []).flatMap(s => (s.revisions || [])
+    .filter(r => s.id === 'working-' + propertyId || r.proposalSnapshotAuthority === 'issued-proposal-appendix')
+    .map(r => [s.id, r.n, r.documentId, r.pdfHash, r.proposalSnapshotHash]));
+  if (disk && (!sameJson(revisions(disk), revisions(open)) || !sameJson(disk.proposalBaseline, open?.proposalBaseline) ||
+      !sameJson(disk.proposalSentHistory, open?.proposalSentHistory) || !sameJson(proposalIssues(disk), proposalIssues(open)))) {
     throw new Error('The browser has a newer drawing issue. Reopen the set and check it again.');
   }
   if (!save()) throw new Error('Save the local workspace before issuing a drawing set.');
@@ -307,6 +312,31 @@ function keepRecords(before, next) {
   return change;
 }
 
+// Older independently authored project files assigned the same product ID to the same board SKU,
+// even when the two properties kept different price histories. Reopening the original file
+// updates its previously imported record and retains every local link to that record.
+function separateImportedTrimPrices(incoming, stored) {
+  const byId = new Map(stored.map(p => [p.id, p])), renamed = new Map();
+  const aliasKey = (oldId, p) => JSON.stringify([oldId, p.trimStock, [...p.propertyIds].sort()]);
+  const aliases = new Map(stored.filter(p => p.importedTrimStockId && Array.isArray(p.propertyIds))
+    .map(p => [aliasKey(p.importedTrimStockId, p), p.id]));
+  const incomingIds = new Set(incoming.products.map(p => p.id));
+  for (const product of incoming.products) {
+    const owners = product.propertyIds;
+    if (typeof product.trimStock !== 'string' || !Array.isArray(owners) || !owners.length) continue;
+    const existing = byId.get(product.id);
+    if (existing && (existing.trimStock !== product.trimStock || !Array.isArray(existing.propertyIds)
+      || !existing.propertyIds.length || existing.propertyIds.some(id => owners.includes(id)))) continue;
+    const alias = aliases.get(aliasKey(product.id, product));
+    if (!existing && !alias) continue;
+    const oldId = product.id;
+    product.id = alias && !incomingIds.has(alias) ? alias : uid('prod');
+    product.importedTrimStockId = oldId;
+    renamed.set(oldId, product.id);
+  }
+  if (renamed.size) remapIds(incoming, renamed, true);
+}
+
 // Merge a project file (or any workspace-shaped JSON) into the current workspace: properties,
 // projects, products and custom materials are replaced by id or added; settings stay. The
 // first incoming property becomes active. Returns the ids of the properties that landed.
@@ -317,6 +347,7 @@ export function mergeWorkspace(data, opts) {
   const fileStart = data && data.settings && data.settings.programStart;   // read before migrate fills in today
   const incoming = migrate(JSON.parse(JSON.stringify(data)));
   const d = ws.data;
+  separateImportedTrimPrices(incoming, d.products);
   const projectFile = !!(opts && opts.fromFile) && incoming.properties.length === 1;
   const upsert = (list, rec) => { const i = list.findIndex(x => x.id === rec.id); if (i >= 0) list[i] = rec; else list.push(rec); };
   for (const p of incoming.properties) upsert(d.properties, p);
@@ -724,17 +755,19 @@ function sanitiseIds(d) {
 
 // References are plain id strings wherever they sit (wall.material, opening.wallId,
 // item.elementIds, photo.roomId, settings.activePropertyId, ...), so walk everything.
-function remapIds(node, renamed) {
+function remapIds(node, renamed, rekeyProducts = false) {
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i++) {
       if (typeof node[i] === 'string') { if (renamed.has(node[i])) node[i] = renamed.get(node[i]); }
-      else remapIds(node[i], renamed);
+      else remapIds(node[i], renamed, rekeyProducts);
     }
   } else if (node && typeof node === 'object') {
-    for (const k of Object.keys(node)) {
-      const v = node[k];
-      if (typeof v === 'string') { if (k !== 'id' && renamed.has(v)) node[k] = renamed.get(v); }
-      else remapIds(v, renamed);
+    for (const [key, v] of Object.entries(node)) {
+      const k = rekeyProducts && renamed.has(key) ? renamed.get(key) : key;
+      if (k !== key) { delete node[key]; node[k] = v; }
+      if (typeof v === 'string') {
+        if (k !== 'importedTrimStockId' && (k !== 'id' || rekeyProducts) && renamed.has(v)) node[k] = renamed.get(v);
+      } else remapIds(v, renamed, rekeyProducts);
     }
   }
 }
