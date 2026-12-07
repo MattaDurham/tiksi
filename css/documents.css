@@ -20,6 +20,7 @@
 .dc-row.active { background: var(--accent-soft); border-color: rgba(232, 151, 58, 0.25); }
 .dc-row.active b { color: var(--accent); }
 .dc-row:disabled { opacity: 0.5; cursor: default; }
+html.touch #view .dc-row { min-height: 44px; }
 .dc-sheet-row { display: flex; align-items: center; gap: 2px; }
 .dc-sheet-row .dc-row { flex: 1; min-width: 0; }
 .dc-sheet-row.active .dc-row { background: var(--accent-soft); border-color: rgba(232, 151, 58, 0.25); }

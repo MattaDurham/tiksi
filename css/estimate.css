@@ -394,6 +394,8 @@ html.touch #view .es-items .row-del { min-width: 44px; min-height: 44px; }
 .program-nav > .es-job { flex: 1; min-width: 0; }
 .program-check { margin: 0 7px 0 0; vertical-align: middle; accent-color: var(--accent); cursor: pointer; }
 .program-choice { display: inline-flex; align-items: center; white-space: nowrap; }
+html.touch #view .program-check { min-width: 44px; min-height: 44px; }
+html.touch #view .es-shopping-link { display: inline-flex; align-items: center; min-height: 44px; }
 .si-components { display: flex; justify-content: end; gap: 8px; text-align: left; }
 .si-components label, .si-components > span { display: grid; align-content: start; gap: 3px; white-space: nowrap; }
 .si-components small { color: var(--dim); }

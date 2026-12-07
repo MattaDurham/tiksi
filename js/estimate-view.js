@@ -638,7 +638,7 @@ function suppliesHtml(job) {
       <td class="num">${m2(x.ext)}</td>
       <td class="nw">${x.packagesSet || x.priceSet ? `<button type="button" class="btn small ghost" data-sup-reset="${esc(x.id)}">RESET</button>` : ''}<button type="button" class="row-del" data-sup-del="${esc(x.id)}" title="Remove ${esc(x.product)}" aria-label="Remove ${esc(x.product)}">×</button></td></tr>`).join('');
   const gone = job.supplyOrder.removed;
-  return `<section class="es-sec"><a href="#/documents?job&amp;doc=shopping">Open shopping list in Documents</a>
+  return `<section class="es-sec"><a class="es-shopping-link" href="#/documents?job&amp;doc=shopping">Open shopping list in Documents</a>
     <details class="es-purchase-editor" data-order-editor ${purchaseEditors.has(job.root.id) ? 'open' : ''}><summary>Edit purchase quantities and unit prices</summary>
     <div class="es-tbl"><table class="es-t es-sup"><thead><tr><th>Supply</th><th>Group</th><th class="num">Need (packages)</th><th class="num">Buy</th><th class="num">Price each</th><th class="num">Total</th><th></th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="5">Total</td><td class="num">${m2(job.supplyOrder.total)}</td><td></td></tr></tfoot></table></div>
@@ -804,7 +804,7 @@ function cellDetail(job, t, s, key, col) {
       }).join('')}${(r.unassignedPurchases || []).filter(p => p.costType === (materials ? 'material' : 'supply')).map(p =>
         `<li>${job.supplyOrder.rows.some(row => row.id === p.id) ? link('supply:' + p.id, esc(p.product || p.id)) : esc(p.product || p.id)} · ${m2(p.amount)}</li>`).join('')}</ul>`;
     return {kind, title: m2(value(x)) + (materials ? ' in installed materials' : ' in consumable supplies'), sub: where,
-      html: body + '<p><a href="#/documents?job&amp;doc=shopping">Open shopping list in Documents</a></p>'};
+      html: body + '<p><a class="es-shopping-link" href="#/documents?job&amp;doc=shopping">Open shopping list in Documents</a></p>'};
   }
   if (col === 'hours') {
     if (all) return { kind, title: hrs(job.hours.likely) + ' hrs', sub: where, html: `<p>Each room's hours, to a tenth of an hour.</p>${perRoom(x => x.hours.likely, v => hrs(v) + ' hrs')}` };
