@@ -103,12 +103,31 @@ test('explanations are bound to the priced scope and return when that exact scop
   assert.ok(!contains({...current, projects:[{...current.projects[0],roomIds:['a-different-room']}]}));
   assert.ok(!contains({...current, tasks:[{...current.tasks[0],quantity:17}]}));
   assert.ok(!contains({...current, products:current.products.map(p => ({...p,model:'another specification'}))}));
+  const inventoryRefresh = structuredClone(current);
+  for (const p of inventoryRefresh.products) for (const offer of p.offers) {
+    offer.store = 'Additional locations';
+    offer.date = '2027-01-12';
+  }
+  assert.ok(contains(inventoryRefresh));
+  assert.equal(compareProposals(current,inventoryRefresh).changed,false);
+  inventoryRefresh.products[0].offers[0].price += 1;
+  assert.ok(!contains(inventoryRefresh));
   model.room.items[0].qty = 3;
   assert.ok(!contains(capture(model)));
   model.room.items[0].qty = 2;
   assert.ok(contains(capture(model)));
   assert.equal(authored.basis,undefined);
   assert.equal(compareProposals(before,current).changed,false);
+});
+
+test('the same catalog item at a new location or with an equivalent board unit remains one purchase', () => {
+  const old = {id:'catalog-url',productId:'board-stock',name:'Pine rail',unit:`8'-0" board`,quantity:2,cost:18};
+  const now = {...old,id:'store-124',unit:'8 ft board',quantity:3,cost:27};
+  const item = compareProposals({products:[old]},{products:[now]}).productChanges;
+  assert.equal(item.length,1);
+  assert.deepEqual([item[0].before,item[0].after,item[0].change,item[0].costChange],[2,3,1,9]);
+  const differentSize = compareProposals({products:[old]}, {products:[{...now,unit:'12 ft board'}]}).productChanges;
+  assert.equal(differentSize.length,2);
 });
 
 test('sent proposals remain the basis across later prepared revisions, including missing historical data', () => {
