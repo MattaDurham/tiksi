@@ -22,7 +22,7 @@ export function shoppingRows(groups, selectedTrim) {
     for (const row of job.supplyOrder?.rows || []) {
       add(job, { id: row.id, name: row.product || row.id, package: row.package || 'each', buy: row.packages,
         supplyKey: row.supplyKey, price: row.price, extension: row.ext, store: row.store,
-        url: row.priceSourceUrl || row.url, date: row.priceCheckedAt || row.seen }, measuredStock.has(row.id));
+        url: row.priceSourceUrl || row.url, availability: row.pickupObservation || row.basis, date: row.priceCheckedAt || row.seen }, measuredStock.has(row.id));
     }
     for (const row of selectedTrim(job)?.buy || []) {
       for (const line of row.lines) {
@@ -44,7 +44,7 @@ export function shoppingDocument(rows, notice = '') {
       return use.hasCuts ? '<a href="#/documents?' + esc(query.toString()) + '">' + label + ' · cut list</a>' : label;
     });
     return '<tr><td><b>' + (row.url ? '<a href="' + esc(row.url) + '" target="_blank" rel="noopener">' + esc(row.name) + '</a>' : esc(row.name)) +
-      '</b><small>' + [row.store,row.date].filter(Boolean).map(esc).join(' · ') + '</small></td><td>' + esc(row.buy) + '</td><td>' + esc(row.package) +
+      '</b><small>' + [row.store,row.date].filter(Boolean).map(esc).join(' · ') + '</small>' + (row.availability ? '<small>' + esc(row.availability) + '</small>' : '') + '</td><td>' + esc(row.buy) + '</td><td>' + esc(row.package) +
       '</td><td>' + money(row.price) + '</td><td>' + money(row.extension) + '</td><td>' + projectCuts.join('<br>') + '</td></tr>';
   }).join('');
   return {html: '<article class="jd-order"><h1>Shopping list</h1>' + notice +
