@@ -65,3 +65,24 @@ test('drawing ids and callouts survive native normalization, and an empty select
   assert.deepEqual(workingModelSheets(prop, chosen('Off-site work', [])), []);
   assert.deepEqual(prop, input);
 });
+
+test('a room locator links to its checked wall and rake details and only the current cut marks appear', () => {
+  const source = structuredClone(prop);
+  source.docSets[0].sheets.push({ number: 'A-501', title: 'Stair return', viewports: [
+    { kind: 'section', title: 'Raked joint', x: 1, y: 1, w: 5, h: 3, line: [1, 1, 1, 2],
+      depth: .4, scale: 24, center: [0, 2], tags: { 'old-option': true } },
+    { kind: 'text', text: 'Older panel design' },
+  ] });
+  const job = chosen('Two board rail', [selectedRoom('west', [{ mark: 'R4', name: 'Raked cap', lengthIn: 42, detailSheet: 'A-501' },
+    { mark: 'B5', wallId: 'shared' }])]);
+  const sheets = workingModelSheets(source, job), locator = sheets.find(s => s.number === 'A-101');
+  const rake = sheets.find(s => s.number === 'A-501');
+  assert.match(rake.viewports.map(v => v.text || '').join(' '), /R4.*3'-6"/);
+  assert.doesNotMatch(rake.viewports.map(v => v.text || '').join(' '), /Older panel design/);
+  assert.deepEqual(rake.viewports.find(v => v.kind === 'section').tags, {});
+  assert.deepEqual(locator.viewports.find(v => v.kind === 'plan').highlightRoomIds, ['west']);
+  assert.ok(locator.viewports.some(v => v.text === 'A-501' && v.targetViewportId === rake.viewports[0].id));
+  assert.ok(geometry(sheets).filter(v => v.wallId).every(v => v.limitToLine === true));
+  const withoutRail = workingModelSheets(source, chosen('Panel boards', [selectedRoom('west', [{ wallId: 'shared' }])]));
+  assert.ok(withoutRail.every(s => s.number !== 'A-501'));
+});

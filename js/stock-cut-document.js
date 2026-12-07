@@ -1,7 +1,8 @@
 // The stock allocation is the source of the cut sequence, kerf and offcut.
 // A package is a purchase unit. Its individual boards retain separate cutting marks.
 import { escapeHtml as esc } from './store.js';
-import { ftin } from './trim-estimate.js';
+import { ftin, money } from './trim-estimate.js';
+import { safeUrl } from './material-identity.js';
 
 const dim = v => Number.isFinite(v) ? ftin({ inches: v }) : '—';
 const cell = value => '<td>' + esc(value) + '</td>';
@@ -153,7 +154,17 @@ export function stockCutGroups(groups, products = [], options = {}) {
           if (!catalogUrl || catalogUrl !== productById.get(stock.productId)?.url) continue;
         }
         const id = stock.supplyId || stock.productId;
-        if (!byStock.has(id)) byStock.set(id, {name:productById.get(stock.productId)?.name || stock.name || id,rooms:[]});
+        if (!byStock.has(id)) {
+          const product = productById.get(stock.productId);
+          const purchase = job.supplyOrder?.rows?.find(row => row.id === id);
+          const title = purchase?.product || product?.name || stock.name || id || 'Stock';
+          const identity = [title];
+          for (const field of [product?.brand, product?.model]) {
+            if (field && !identity.join(' ').toLowerCase().includes(String(field).toLowerCase())) identity.push(field);
+          }
+          const listing = safeUrl(purchase?.priceSourceUrl || purchase?.url || product?.priceSourceUrl || product?.url);
+          byStock.set(id, {name:identity.join(' · '), listing, purchase, rooms:[]});
+        }
         const lines = (stock.lines || takeoff?.lines || []).filter(line => line.productId === stock.productId);
         byStock.get(id).rooms.push({ stock, lines, roomName: room.name });
       }
@@ -164,10 +175,15 @@ export function stockCutGroups(groups, products = [], options = {}) {
 }
 
 export function stockCutDocument(groups, products = [], options = {}) {
-  const sections = stockCutGroups(groups, products, options).map(group =>
-    '<section id="' + esc(stockAnchor(group.job.id,group.id)) + '"><h2>' + esc(group.name) +
-    '</h2><p>' + esc(group.job.name) + '</p>' + group.rooms.map(({stock, lines, roomName}) =>
-      roomStock(stock, {lines}, roomName)).join('') + '</section>');
+  const sections = stockCutGroups(groups, products, options).map(group => {
+    const label = esc(group.name), order = group.purchase;
+    const title = group.listing ? '<a href="' + esc(group.listing) + '" target="_blank" rel="noopener">' + label + '</a>' : label;
+    const source = [order?.store, order?.priceCheckedAt || order?.seen,
+      order?.price > 0 && group.listing && money(order.price) + ' per ' + (order.package || 'unit')].filter(Boolean).join(' · ');
+    return '<section id="' + esc(stockAnchor(group.job.id,group.id)) + '"><h2>' + title +
+      '</h2><p>' + esc(group.job.name) + '</p>' + (source ? '<p>' + esc(source) + '</p>' : '') +
+      group.rooms.map(({stock, lines, roomName}) => roomStock(stock, {lines}, roomName)).join('') + '</section>';
+  });
   const html = '<article class="jd-cuts"><h1>Stock cut list</h1>' + (sections.length ?
     '<p>Stock stations are measured from the factory end to the edges of each assigned blank. Finish lengths are shown separately. Dimensions are rounded to the nearest 1/16″.</p>' +
     sections.join('') : '<p>No cut layout recorded for the selected stock.</p>') + '</article>';

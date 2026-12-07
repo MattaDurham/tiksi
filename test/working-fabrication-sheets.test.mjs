@@ -21,7 +21,7 @@ function fixture() {
   const supply = {id:'cap',product:'Common board',package:'1 board',price:4.25,packages:2,ext:8.5,priceSourceUrl:url,store:'Yard',priceCheckedAt:'2025-01-05'};
   ws.data.properties = [property];
   ws.data.projects = [root];
-  ws.data.products = [{id:'wood',name:'Common board',model:'A1',url}];
+  ws.data.products = [{id:'wood',name:'Common board',brand:'Test Mill',model:'A1',url}];
   return {property, job:{groups:[{root,rooms:[room,excluded],supplyOrder:{rows:[supply]}}]}, stock, part, room};
 }
 const allText = sheets => sheets.flatMap(sheet=>sheet.viewports.flatMap(v=>v.marks.filter(m=>m.kind==='text').map(m=>m.value))).join('\n');
@@ -40,7 +40,8 @@ test('native purchasing and cutting pages preserve selected quantities, marks, a
   assert.match(svg,/<text /);
   assert.ok(links.some(l=>l.url==='https://example.com/catalog/stock'));
   assert.ok(links.some(l=>l.targetId===sheets[1].viewports[0].id));
-  assert.match(stockCutDocument(job.groups,ws.data.products).html,/Dress cap to finished section/);
+  const cutDoc = stockCutDocument(job.groups,ws.data.products).html;
+  for (const detail of ['Dress cap to finished section','Test Mill','A1','2025-01-05','$4.25 per 1 board','https://example.com/catalog/stock']) assert.ok(cutDoc.includes(detail),detail);
   for (const sheet of sheets) for (const m of sheet.viewports[0].marks) {
     assert.ok(m.x >= 0 && m.y >= 0);
     assert.ok(m.x+(m.w || 0) <= 13.1*72+.01);

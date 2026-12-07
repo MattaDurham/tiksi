@@ -77,7 +77,8 @@ test('an incomplete selection identifies the actual omitted product and suppress
   data.products.push({ id: 'sku-spec', name: 'Unpriced grooved liner' });
   prop.briefPhotoId = 'client-ref';
   prop.programBrief = 'Client prefers a two-piece rail with a narrow cap.';
-  prop.photos = [{ id: prop.briefPhotoId, kind: 'photo', mime: 'image/png', name: 'Client photo' }];
+  prop.briefPhotoCrop = [.05, .125, .9, .5];
+  prop.photos = [{ id: prop.briefPhotoId, kind: 'photo', mime: 'image/png', name: 'Client photo', w: 1200, h: 1600 }];
   const archived = { id: workingSetId(prop), revisions: [{ n: 1, date: '2026-05-01', note: 'Previous issue' }],
     paper: 'arch-c', titleBlock: { drawnBy: 'Studio' } };
   const set = workingDrawingSet(prop, archived);
@@ -90,11 +91,35 @@ test('an incomplete selection identifies the actual omitted product and suppress
   assert.match(cover, /Subtotal of priced work/);
   assert.doesNotMatch(cover, /PAYMENTS/);
   assert.match(cover, /two-piece rail/);
-  assert.ok(set.sheets[0].viewports.some(v => v.kind === 'image' && v.photoId === prop.briefPhotoId && v.title === 'Client reference photograph'));
+  const photo = set.sheets[0].viewports.find(v => v.kind === 'image' && v.photoId === prop.briefPhotoId);
+  assert.equal(photo.title, 'Client reference photograph');
+  assert.deepEqual(photo.crop, prop.briefPhotoCrop);
+  assert.ok(Math.abs(photo.w / photo.h - 1.35) < .00001);
+  assert.ok(photo.h >= 3.8);
   for (const p of data.projects) p.selected = false;
   const empty = workingDrawingSet(prop, archived);
   assert.equal(empty.sheets.length, 1);
   assert.match(sheetText(empty.sheets[0]), /No projects selected/);
   assert.equal(empty.selectionPriceLabel, '');
   assert.ok(empty.issueWarnings.length);
+});
+
+test('each room heading and repeated heading stays on the page with its task rows', () => {
+  const { data, prop, b, other, panel } = example();
+  panel.selected = other.selected = false;
+  const seed = b.items[0];
+  b.items = Array.from({ length: 80 }, (_, i) => ({ ...seed, id: 'line-' + i, name: 'Scheduled installation ' + i }));
+  ws.data = data;
+  const pages = workingDrawingSet(prop).sheets.filter(s => s.number.startsWith('G-101'));
+  assert.ok(pages.length >= 3);
+  assert.ok(pages.some(s => sheetText(s).includes('Front hall · Two-board rail (continued)')));
+  for (const page of pages) {
+    const words = page.viewports.filter(v => v.kind === 'text');
+    words.forEach((v, i) => {
+      if (v.text !== 'SCOPE ITEM') return;
+      assert.match(words[i - 1].text, /(?:Dining room|Front hall) · Two-board rail/);
+      assert.match(words[i + 6].text, /(?:Install ra-a|Scheduled installation )/);
+    });
+    assert.ok(!/ · Two-board rail(?: \(continued\))?$/.test(words.at(-1).text), page.number);
+  }
 });

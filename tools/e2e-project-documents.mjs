@@ -160,6 +160,16 @@ try {
   await page.goto(origin + '/#/documents');
   await page.waitForFunction(() => document.querySelector('.dc-paper svg')?.textContent.includes('No projects selected'));
   assert.doesNotMatch(await cover.textContent(), /\$249\.50|\$127\.25/);
+  await page.locator('#btn-file').click();
+  await page.locator('[data-file-tab="settings"]').click();
+  await page.locator('[data-launch-view]').selectOption('estimate');
+  await page.locator('[data-close-file]').click();
+  await page.evaluate(async () => (await import('/js/disk-workspace.js')).diskWorkspace.sync());
+  await page.goto(origin + '/');
+  await page.locator('[data-sel-total]').waitFor();
+  assert.equal(new URL(page.url()).hash, '#/estimate?program');
+  await page.goto(origin + '/#/documents');
+  await cover.waitFor();
   assert.deepEqual(errors, []);
   console.log('Project files and recovery passed. Current drawings follow checked estimates, survive reload, and keep saved PDFs intact.');
 } catch (error) { console.error(log); throw error; }

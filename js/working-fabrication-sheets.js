@@ -225,10 +225,8 @@ function stockPurchases(groups, products) {
       const role = roles.length === 1 ? roles[0] : stock.kind === 'sheet' ? 'sheet layout' : 'board cuts';
       const title = roomName+' · '+role;
       const compactTitle = textLength(title,9) < 300;
-      const catalog = stock.name || group.name;
-      const identifiers = [product?.brand,product?.model].filter(value=>value && !catalog.toLowerCase().includes(String(value).toLowerCase()));
       const paper = new Paper(cuts,'F',compactTitle ? title : 'Stock cuts',
-        [!compactTitle && title, group.job.name,catalog,...identifiers].filter(Boolean).join('   ·   '));
+        [!compactTitle && title, group.job.name,group.name].filter(Boolean).join('   ·   '));
       if (!entry.number) { entry.number = cuts.at(-1).number; entry.targetViewportId = paper.view.id; }
       if (stock.kind === 'sheet') sheetGroup(paper,stock,lines);
       else boardGroup(paper,stock,lines,roomName);
