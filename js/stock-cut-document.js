@@ -12,8 +12,9 @@ export function stockAnchor(projectId, supplyId) {
   return 'cuts-' + [projectId, supplyId].map(v => encodeURIComponent(String(v))).join(':');
 }
 
-function endDetails(line, common) {
+export function cutEndDetails(line, common = {}) {
   const notes = [];
+  if (line.preparation && line.preparation !== common.preparation) notes.push(line.preparation);
   if (line.squareBlankBeforeMiterIn > 0) notes.push('Crosscut square blank to ' + dim(line.squareBlankBeforeMiterIn) + ' before cutting the miter.');
   if (line.roughRipWidthIn > 0 && (common.roughRipWidthIn == null || Math.abs(common.roughRipWidthIn - line.roughRipWidthIn) > .001 || Math.abs(common.exposedWidthIn - line.exposedWidthIn) > .001)) notes.push('Rough rip ' + dim(line.roughRipWidthIn) + ' · exposed face ' + dim(line.exposedWidthIn));
   else if (line.ripWidthIn > 0) notes.push('Rip to ' + dim(line.ripWidthIn));
@@ -25,9 +26,8 @@ function endDetails(line, common) {
   return notes.join(' ');
 }
 
-function boardCard(board, stock, byMark, roomName, common) {
-  const length = board.lengthIn ?? stock.lengthIn;
-  const parts = board.cuts.map(record => {
+export function boardCuts(board, byMark) {
+  return (board.cuts || []).map(record => {
     const c = typeof record === 'string' ? {mark: record} : record;
     const line = byMark.get(c.mark) || c;
     const start = c.startIn ?? c.atIn ?? line.stockStartIn;
@@ -35,6 +35,11 @@ function boardCard(board, stock, byMark, roomName, common) {
     const used = c.stockUseIn ?? line.stockUseIn ?? finished;
     return {line, mark:c.mark, start, end:c.endIn ?? (start + used), finished};
   });
+}
+
+function boardCard(board, stock, byMark, roomName, common) {
+  const length = board.lengthIn ?? stock.lengthIn;
+  const parts = boardCuts(board, byMark);
   const segments = parts.map((cut, i) => {
     if (!Number.isFinite(cut.start) || !Number.isFinite(cut.end) || !length) return '';
     const left = Math.max(0, 100 * cut.start / length), width = 100 * (cut.end - cut.start) / length;
@@ -43,7 +48,7 @@ function boardCard(board, stock, byMark, roomName, common) {
   }).join('');
   const drop = board.offcutIn ?? board.remainingIn;
   const rows = parts.map(({line,mark,start,end,finished}, i) => '<tr>' +
-    [i+1, mark, line.name || '', dim(start) + ' – ' + dim(end), dim(finished), endDetails(line,common)].map(cell).join('') + '</tr>').join('');
+    [i+1, mark, line.name || '', dim(start) + ' – ' + dim(end), dim(finished), cutEndDetails(line,common)].map(cell).join('') + '</tr>').join('');
   const gap = board.gapIn > 0 ? ' · Cut spacing ' + dim(board.gapIn) : '';
   return '<section class="cu-board"><h5>' + esc(board.mark) + ' · ' + esc(dim(length)) + '</h5>' +
     '<p class="cu-stats">' + esc(roomName) + (Number.isFinite(drop) ? ' · Usable offcut ' + esc(dim(drop)) : '') + esc(gap) + '</p>' +
@@ -77,14 +82,20 @@ function sheetCard(number, stock, parts, roomName) {
     table(['#','Cut mark','Location / part','X, Y','Blank W × L','Finished W × L','Edges and outline'], rows) + '</section>';
 }
 
-function roomStock(stock, takeoff, roomName) {
-  const lines = takeoff.lines.filter(p => p.productId === stock.productId);
-  const byMark = new Map(lines.map(p => [p.mark,p]));
-  const boards = stock.boards || stock.layout || [];
+export function commonCutDetails(lines) {
   const first = lines[0] || {}, common = {};
   if (first.endTreatment && lines.every(p => p.endTreatment === first.endTreatment)) common.endTreatment = first.endTreatment;
+  if (first.preparation && lines.every(p => p.preparation === first.preparation)) common.preparation = first.preparation;
   const full = lines.find(p => p.roughRipWidthIn > 0 && Math.abs(p.roughRipWidthIn - p.stockWidthIn) < .001);
   if (full) { common.roughRipWidthIn = full.roughRipWidthIn; common.exposedWidthIn = full.exposedWidthIn; }
+  return common;
+}
+
+function roomStock(stock, takeoff, roomName) {
+  const lines = takeoff.lines;
+  const byMark = new Map(lines.map(p => [p.mark,p]));
+  const boards = stock.boards || stock.layout || [];
+  const common = commonCutDetails(lines);
   let layouts = boards.map(b => boardCard(b,stock,byMark,roomName,common)).join('');
   let spare = stock.spareBoards ?? (Number.isFinite(stock.allocatedBoards) ? Math.max(0,stock.allocatedBoards - boards.length) : 0);
   if (stock.kind === 'sheet') {
@@ -102,8 +113,9 @@ function roomStock(stock, takeoff, roomName) {
     Number.isFinite(stock.factoryEndTrimIn) && 'Trim ' + dim(stock.factoryEndTrimIn) + ' at each stock end',
     spare > 0 && 'Keep ' + spare + ' full ' + (stock.kind === 'sheet' ? 'sheet' : 'board') + (spare === 1 ? '' : 's') + ' in reserve'
   ].filter(Boolean);
-  if (full) conditions.push('Standard rough rip ' + dim(full.roughRipWidthIn) + ' · exposed face ' + dim(full.exposedWidthIn) + '. Exceptions appear on the cut row.');
+  if (common.roughRipWidthIn) conditions.push('Standard rough rip ' + dim(common.roughRipWidthIn) + ' · exposed face ' + dim(common.exposedWidthIn) + '. Exceptions appear on the cut row.');
   if (common.endTreatment) conditions.push(common.endTreatment);
+  if (common.preparation) conditions.push(common.preparation);
   return '<h4>' + esc(roomName) + '</h4>' + (conditions.length ? '<p>' + esc(conditions.join(' · ')) + '</p>' : '') + layouts + unassigned;
 }
 
@@ -122,7 +134,7 @@ function nativeStock(trim, room) {
   return [...stocks.values()];
 }
 
-export function stockCutDocument(groups, products = [], options = {}) {
+export function stockCutGroups(groups, products = [], options = {}) {
   const sections = [];
   const productById = new Map(products.map(p => [p.id, p]));
   for (const job of groups) {
@@ -142,12 +154,20 @@ export function stockCutDocument(groups, products = [], options = {}) {
         }
         const id = stock.supplyId || stock.productId;
         if (!byStock.has(id)) byStock.set(id, {name:productById.get(stock.productId)?.name || stock.name || id,rooms:[]});
-        byStock.get(id).rooms.push(roomStock(stock, stock.lines ? {lines:stock.lines} : takeoff, room.name));
+        const lines = (stock.lines || takeoff?.lines || []).filter(line => line.productId === stock.productId);
+        byStock.get(id).rooms.push({ stock, lines, roomName: room.name });
       }
     }
-    for (const [id, group] of byStock) sections.push('<section id="' + esc(stockAnchor(job.root.id,id)) + '"><h2>' + esc(group.name) +
-      '</h2><p>' + esc(job.root.name) + '</p>' + group.rooms.join('') + '</section>');
+    for (const [id, group] of byStock) sections.push({ ...group, id, job: job.root });
   }
+  return sections;
+}
+
+export function stockCutDocument(groups, products = [], options = {}) {
+  const sections = stockCutGroups(groups, products, options).map(group =>
+    '<section id="' + esc(stockAnchor(group.job.id,group.id)) + '"><h2>' + esc(group.name) +
+    '</h2><p>' + esc(group.job.name) + '</p>' + group.rooms.map(({stock, lines, roomName}) =>
+      roomStock(stock, {lines}, roomName)).join('') + '</section>');
   const html = '<article class="jd-cuts"><h1>Stock cut list</h1>' + (sections.length ?
     '<p>Stock stations are measured from the factory end to the edges of each assigned blank. Finish lengths are shown separately. Dimensions are rounded to the nearest 1/16″.</p>' +
     sections.join('') : '<p>No cut layout recorded for the selected stock.</p>') + '</article>';

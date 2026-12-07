@@ -18,6 +18,7 @@ import { ws, touch, onChange, activeProperty, propertyProjects, projectById, esc
 import { programSchedule, workday, workdaysBetween } from './program.js';
 import { scopeDays, jobOf, rootOf, fitRoomToDays, setRoomLabor } from './job.js';
 import { bindSelection, selectionBox } from './program-selection.js';
+import { alternativeGroup } from './program-tags.js';
 import { restoreProjectEdit } from './project-history.js';
 import { icon } from './icons.js';
 
@@ -46,6 +47,7 @@ function target() {
   let last = '';
   try { last = localStorage.getItem(LAST + (activeProperty() || {}).id) || ''; } catch { /* not kept */ }
   const tops = propertyProjects().filter(p => !p.parentId);
+  if (tops.some(alternativeGroup)) return { program: true };
   if (last && tops.some(p => p.id === last)) return { id: last };
   return { program: true };
 }
@@ -251,7 +253,8 @@ function programView(prop) {
     lines.push(...jobLines(job, { rows: x.items, sched: x.sched }, start, x.offset, false));
   }
   keep(lines, null);
-  const html = `<header class="es-head"><div class="es-kicker">Schedule</div><h1>All projects</h1>
+  const html = `<header class="es-head"><div class="es-kicker">Schedule</div><h1>Current selection</h1>
+    ${plans.length ? '<p>' + plans.map(x => esc(x.p.name || 'Project')).join(' · ') + '</p>' : ''}
     <div class="es-acts"><label class="sc-start sc-inline"><span>Program start</span><input type="date" id="prog-start" value="${esc(start)}"></label>${fitButton()}</div></header>
     ${timeline ? `<p>One installer · ${hoursPerDay} hours per weekday · finish ${esc(fmtDate(lastDay))}. Protect each area when installation starts. Use drying windows for ready work and keep protection through the final inspection. Select a line for its time and critical-path status.</p>` : ''}
     ${plans.length ? table(lines, start, days, hoursPerDay) : `<p class="note">Nothing to schedule: check projects in the list, and give their scope items labor hours or working days in ESTIMATE.</p>`}

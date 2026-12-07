@@ -73,6 +73,7 @@
 .dc-btn-grid .btn:first-child { grid-column: 1 / -1; }
 .dc-btn-row { display: flex; gap: 6px; margin-top: 6px; }
 .dc-line { font-size: 10.5px; margin: 8px 0; line-height: 1.45; }
+.dc-current-price { margin: 6px 0 10px; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dc-adjusting { font-size: 11px; color: #6aa8ff; margin: -4px 0 10px; }
 .dc-revs { list-style: none; font-size: 11.5px; color: var(--dim); display: flex; flex-direction: column; gap: 4px; }
 .dc-revs b { color: var(--ink); margin-right: 4px; }

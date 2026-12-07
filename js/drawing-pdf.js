@@ -36,7 +36,10 @@ export async function drawingPdf({ title, date, size, pages }) {
       fontCallback: (_, isBold) => isBold ? 'Tiksi Bold' : 'Tiksi Regular',
       warningCallback: message => { throw new Error(page.number + ' · ' + message); },
     });
-    for (const link of page.links) pdf.goTo(link.x, link.y, link.w, link.h, link.targetId);
+    for (const link of page.links) {
+      if (link.url) pdf.link(link.x, link.y, link.w, link.h, link.url);
+      else pdf.goTo(link.x, link.y, link.w, link.h, link.targetId);
+    }
   }
   const blob = await new Promise((resolve, reject) => {
     const chunks = [];

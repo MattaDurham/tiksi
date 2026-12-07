@@ -6,8 +6,34 @@ export function programGroup(projects, id) {
   return projects.filter(p => p.id === id || p.parentId === id);
 }
 
+export const alternativeGroup = project => project?.alternativeGroup || project?.panelOptionGroup || '';
+
 export function setProgramGroup(projects, id, selected) {
-  for (const project of programGroup(projects, id)) project.selected = selected;
+  const project = projects.find(p => p.id === id);
+  if (!project) return;
+  const root = project.parentId ? projects.find(p => p.id === project.parentId) : project;
+  const group = alternativeGroup(root);
+  for (const part of programGroup(projects, id)) part.selected = selected;
+  if (!group) return;
+
+  const alternatives = projects.filter(p => !p.parentId && p.propertyId === root.propertyId && alternativeGroup(p) === group);
+  if (project === root) {
+    if (selected) for (const other of alternatives.filter(p => p !== root)) {
+      for (const part of programGroup(projects, other.id)) part.selected = false;
+    }
+    return;
+  }
+  // Switching a room moves only its counterpart in each alternative. Each
+  // package's project-wide work applies while it still has any checked room.
+  for (const option of alternatives) {
+    const rooms = projects.filter(p => p.parentId === option.id);
+    if (option !== root) {
+      const matches = rooms.filter(room => project.roomId && room.roomId === project.roomId);
+      if (!selected || !matches.length) continue;
+      for (const match of matches) match.selected = false;
+    }
+    option.selected = rooms.some(room => room.selected);
+  }
 }
 
 export function programForTag(prop, id) {

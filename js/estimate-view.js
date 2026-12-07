@@ -12,13 +12,13 @@
 import {
   ws, touch, onChange, activeProperty, propertyProjects, projectById, escapeHtml, fmtLen, readMoney, uid, isoToday, fmtDate, subprojectsOf, itemPriced,
 } from './store.js';
-import { jobOf, scopeCostGroups, scopeEstimate, scopeHours, rootOf, setJobSetting, JOB_DEFAULTS, installers, installerById, addInstaller, removeInstaller, setInstallerTime, setJobWho, setRoomLabor, removeSupply, restoreSupply, setSupply, addSupply, renameSupply } from './job.js';
+import { jobOf, jobAmounts, selectedJobGroups, scopeCostGroups, scopeEstimate, scopeHours, rootOf, setJobSetting, JOB_DEFAULTS, installers, installerById, addInstaller, removeInstaller, setInstallerTime, setJobWho, setRoomLabor, removeSupply, restoreSupply, setSupply, addSupply, renameSupply } from './job.js';
 import { ensureBoardProducts, storeItems, productForKey, productForBoard, feetInches } from './job-products.js';
 import { roomTakeoff, roomSchedule, stockLabel } from './room-takeoff.js';
 import { ESTIMATE_DATA } from './estimate-data.js';
 import { newItem, itemGroupRowsHtml, ITEM_HEAD, bindItemRow, removeItem, addMeasured, itemDetailHtml, bindItemDetail } from './scope-items.js';
 import { setScopeTarget, whenModelBeside } from './model-focus.js';
-import { programTotals } from './program.js';
+import { alternativeGroup } from './program-tags.js';
 import { bindSelection, selectionBox } from './program-selection.js';
 import { elevationSvg, cutsHtml } from './trim-drawings.js';
 import { catalogItem } from './trim-catalog.js';
@@ -34,7 +34,7 @@ import { icon } from './icons.js';
 
 const IN = 0.0254;
 const esc = escapeHtml;
-// Whole dollars everywhere on the page, so a column reads alike; a single board's price keeps its cents.
+// Round compact cost columns. The selected total and individual purchases retain cents.
 const fm = v => (v < 0 ? '-' : '') + '$' + Math.abs(Math.round(Number(v) || 0)).toLocaleString('en-US');
 const m2 = v => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const hrs = v => (Math.round((Number(v) || 0) * 10) / 10).toFixed(1);
@@ -75,12 +75,18 @@ function target() {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   if (/^#\/budget/.test(location.hash) || q.has('program')) return { program: true };
   if (q.has('who')) return { who: q.get('who') };
-  const id = q.get('project');
-  if (id && projectById(id)) return { id: rootOf(projectById(id)).id };
-  const tops = propertyProjects().filter(p => !p.parentId);
+  const projects = propertyProjects();
+  const addressed = projects.find(p => p.id === q.get('project'));
+  if (addressed) return { id: rootOf(addressed).id };
+  const tops = projects.filter(p => !p.parentId);
+  if (tops.some(alternativeGroup)) return { program: true };
+  const selected = new Set(projects.filter(p => p.selected).map(p => p.parentId || p.id));
   let last = '';
   try { last = localStorage.getItem(LAST + (activeProperty() || {}).id) || ''; } catch { /* not kept */ }
-  if (last && tops.some(p => p.id === last)) return { id: last };
+  if (last === 'program') return { program: true };
+  if (last && tops.some(p => p.id === last) && (!selected.size || selected.has(last))) return { id: last };
+  const firstSelected = tops.find(p => selected.has(p.id));
+  if (firstSelected) return { id: firstSelected.id };
   return tops.length ? { id: tops[0].id } : { none: true };
 }
 function go(t) {
@@ -143,14 +149,15 @@ function render(keep) {
   }
   if (again) queueMicrotask(() => { const n = el && el.querySelector(again); if (n) { n.focus(); if (n.select) n.select(); } });
   const t = target(), prop = activeProperty();
-  const tops = propertyProjects().filter(p => !p.parentId);
+  const projects = propertyProjects(), tops = projects.filter(p => !p.parentId);
+  const selection = selectedJobGroups(projects), amounts = jobAmounts(selection);
   const openCosts = [...el.querySelectorAll('[data-task-breakout][open]')].map(d => [d.dataset.taskBreakout, !!d.querySelector('details[open]')]);
   const scroll = keep ? el.querySelector('.es-main')?.scrollTop || 0 : 0;
-  const partial = tops.some(p => p.unpricedRequiredProducts?.length && jobOf(p).tree.some(x => x.selected));
+  const partial = selection.some(j => j.root.unpricedRequiredProducts?.length);
   const nav = `<nav class="es-nav" aria-label="Projects">
-      <a class="es-job ${t.program ? 'here' : ''}" href="#/estimate?program" data-program><span>All projects${partial ? ' · subtotal' : ''}</span><span class="m">${fm(programTotals(propertyProjects()).likely)}</span></a>
+      <a class="es-job ${t.program ? 'here' : ''}" href="#/estimate?program" data-program><span>Current selection${partial ? ' · subtotal' : ''}</span><span class="m">${m2(amounts.price.likely)}</span></a>
       <div class="gl">Projects</div>
-      ${tops.map(p => { const j = jobOf(p); return `<div class="program-nav">${selectionBox(p)}<a class="es-job ${t.id === p.id ? 'here' : ''}" href="#/estimate?project=${encodeURIComponent(p.id)}" data-job="${esc(p.id)}"><span>${esc(p.name || 'Project')}${p.unpricedRequiredProducts?.length ? ' · subtotal' : ''}</span><span class="m">${j ? fm(j.price.likely) : ''}</span></a></div>`; }).join('')}
+      ${tops.map(p => { const j = jobOf(p); return `<div class="program-nav">${selectionBox(p)}<a class="es-job ${t.id === p.id ? 'here' : ''}" href="#/estimate?project=${encodeURIComponent(p.id)}" data-job="${esc(p.id)}"><span>${esc(p.name || 'Project')}${p.unpricedRequiredProducts?.length ? ' · subtotal' : ''}</span><span class="m">${j ? m2(j.price.likely) : ''}</span></a></div>`; }).join('')}
       ${prop ? '<button type="button" class="es-job es-add" data-new-job>+ New project</button>' : ''}
       <div class="gl">Who does the work</div>
       ${installers().map(x => `<a class="es-job ${t.who === x.id ? 'here' : ''}" href="#/estimate?who=${encodeURIComponent(x.id)}" data-who="${esc(x.id)}"><span>${esc(x.name)}</span><span class="m">${fm(x.rate)}/hr</span></a>`).join('')}
@@ -170,9 +177,9 @@ function render(keep) {
   el.querySelector('[data-close]').onclick = () => { hist = []; hpos = -1; paint(); };
   const inner = el.querySelector('#es-in');
   if (!prop) inner.innerHTML = '<p class="note">Open or make a property first (FILE).</p>';
-  else if (t.program) renderProgram(inner, prop);
+  else if (t.program) renderProgram(inner, prop, selection, amounts);
   else if (t.who) renderWho(inner, installerById(t.who));
-  else if (t.id) renderJob(inner, jobOf(projectById(t.id)), prop);
+  else if (t.id) renderJob(inner, jobOf(projectById(t.id)), prop, selection.find(j => j.root.id === t.id));
   else inner.innerHTML = '<header class="es-head"><h1>No projects yet</h1></header><p class="note">A project is one piece of work on this property: its rooms, what is done in each and what it costs. Start one with + NEW PROJECT on the left.</p>';
   bindSelection(el, () => render(true));
   el.querySelector('.es-main').scrollTop = scroll;
@@ -204,14 +211,18 @@ function stockList(stock) {
 }
 
 // ---------- one job ----------
-function renderJob(inner, job, prop) {
+function renderJob(inner, job, prop, selected) {
   const s = job.settings, root = job.root, trim = job.trim && !job.trim.error ? job.trim : null;
   const days = job.schedule.days;
   const rows = job.rooms;   // every subproject is a row, priced or not yet
   const measures = rows.map(r => roomTakeoff(r, trim));
   const tk = takeoffState(root, prop);
-  const head = `<header class="es-head"><div class="es-kicker">${esc(prop ? prop.name || '' : '')}</div><h1><textarea class="es-title" data-jf="name" rows="1" placeholder="Project name" aria-label="Project name">${esc(root.name || '')}</textarea></h1>
+  const partial = selected && job.tree.some(p => !p.selected);
+  const showing = partial ? 'Partially included in the current selection'
+    : selected ? 'Included in the current selection' : 'Option preview · outside the current selection';
+  const head = `<header class="es-head"><div class="es-kicker">${esc(prop?.name || '')} · ${showing}</div><h1><textarea class="es-title" data-jf="name" rows="1" placeholder="Project name" aria-label="Project name">${esc(root.name || '')}</textarea></h1>
     <div class="es-acts"><label class="program-choice">${selectionBox(root)} In the program</label><select data-jf="status" aria-label="Status">${STATUSES.map(([k, l]) => `<option value="${k}" ${(root.status || 'idea') === k ? 'selected' : ''}>${l}</option>`).join('')}</select><a class="btn small" href="#/schedule?project=${encodeURIComponent(root.id)}">${icon('schedule')}SCHEDULE</a><a class="btn small" href="#/documents?job">${icon('print')}DOCUMENTS</a><button type="button" class="btn small ghost danger" data-del-job>DELETE</button></div>
+    ${partial ? `<div class="es-note"><b>${m2(selected.price.likely)} in the current selection</b><span>${esc(selected.rooms.map(r => r.name).join(', ') || 'Project-wide work')}</span></div>` : ''}
     <textarea class="es-notes" data-jf="notes" rows="${root.notes ? 3 : 1}" placeholder="Notes: what the client asked for, what to check" aria-label="Project notes">${esc(root.notes || '')}</textarea>
     ${tk && !/^current/.test(tk) ? `<div class="es-note ${/stale|missing/.test(tk) ? 'bad' : ''}">Quantities measured from the model: ${esc(tk)}.</div>` : ''}</header>`;
   const missing = root.unpricedRequiredProducts || [];
@@ -234,21 +245,21 @@ function renderJob(inner, job, prop) {
       <td>${r.project === root ? '' : selectionBox(r.project)}<span class="tw">${open.has(r.key) ? '▾' : '▸'}</span><b>${esc(r.name)}</b></td>
       ${cell(r.key, 'lf', dimensions([m]))}${cell(r.key, 'pieces', m.recorded ? m.pieces : '')}${cell(r.key, 'boards', esc(stockLabel(m.stock)))}${cell(r.key, 'materials', activeCost ? fm(materialCost(r)) : '')}${cell(r.key, 'supplies', activeCost ? fm(r.consumables) : '')}
       ${cell(r.key, 'hours', activeCost ? hrs(r.hours.likely) : '')}${cell(r.key, 'labor', activeCost ? fm(netLabor(r)) : '')}${cell(r.key, 'items', r.itemCost.high ? fm(r.itemCost.likely) : '')}
-      ${cell(r.key, 'days', scheduled.rows.length ? esc(daysText(scheduled.days)) : '')}${cell(r.key, 'price', `<b>${fm(r.price.likely)}</b>`)}<td>${r.project !== root ? `<button type="button" class="row-del" data-del-room="${esc(r.project.id)}" title="Remove ${esc(r.name)}" aria-label="Remove ${esc(r.name)}">×</button>` : ''}</td></tr>
+      ${cell(r.key, 'days', scheduled.rows.length ? esc(daysText(scheduled.days)) : '')}${cell(r.key, 'price', `<b>${m2(r.price.likely)}</b>`)}<td>${r.project !== root ? `<button type="button" class="row-del" data-del-room="${esc(r.project.id)}" title="Remove ${esc(r.name)}" aria-label="Remove ${esc(r.name)}">×</button>` : ''}</td></tr>
       ${open.has(r.key) ? `<tr class="es-open"><td colspan="12">${roomBody(job, r)}</td></tr>` : ''}`;
   };
   const projectDays = roomSchedule(job.schedule, 'other');
   const unpriced = job.other.items.filter(it => !itemPriced(it)).length;
-  const otherRow = !job.other.items.length && !job.other.materials ? '' : `<tr class="es-room ${open.has('other') ? 'open' : ''}" data-room="other" tabindex="0"><td><span class="tw">${open.has('other') ? '▾' : '▸'}</span><b>Project-wide items</b></td><td colspan="3" class="note">${unpriced ? plural(unpriced, 'item') + ' without a price' : ''}</td>${cell('other', 'materials', fm(materialCost(job.other)))}${cell('other', 'supplies', fm(job.other.consumables))}${cell('other', 'hours', job.other.hours.likely ? hrs(job.other.hours.likely) : '')}${cell('other', 'labor', job.other.labor.likely ? fm(netLabor(job.other)) : '')}${cell('other', 'items', job.other.itemCost.high ? fm(job.other.itemCost.likely) : '')}${cell('other', 'days', projectDays.rows.length ? esc(daysText(projectDays.days)) : '')}${cell('other', 'price', `<b>${fm(job.other.price.likely)}</b>`)}<td></td></tr>
+  const otherRow = !job.other.items.length && !job.other.materials ? '' : `<tr class="es-room ${open.has('other') ? 'open' : ''}" data-room="other" tabindex="0"><td><span class="tw">${open.has('other') ? '▾' : '▸'}</span><b>Project-wide items</b></td><td colspan="3" class="note">${unpriced ? plural(unpriced, 'item') + ' without a price' : ''}</td>${cell('other', 'materials', fm(materialCost(job.other)))}${cell('other', 'supplies', fm(job.other.consumables))}${cell('other', 'hours', job.other.hours.likely ? hrs(job.other.hours.likely) : '')}${cell('other', 'labor', job.other.labor.likely ? fm(netLabor(job.other)) : '')}${cell('other', 'items', job.other.itemCost.high ? fm(job.other.itemCost.likely) : '')}${cell('other', 'days', projectDays.rows.length ? esc(daysText(projectDays.days)) : '')}${cell('other', 'price', `<b>${m2(job.other.price.likely)}</b>`)}<td></td></tr>
       ${open.has('other') ? `<tr class="es-open"><td colspan="12"><div class="es-roombody"><p class="note">Work for the whole project rather than one room: permits, protection, a dumpster, measuring and ordering.</p>${itemsTable(root, job.other.items, job)}</div></td></tr>` : ''}`;
   const table = `<section class="es-sec"><h2>Rooms</h2>
     <div class="es-tbl"><table class="es-t es-rooms"><thead><tr><th>Room</th><th class="num">Trim LF / panel sf</th><th class="num">Cut pieces</th><th class="num">Stock needed</th><th class="num">Materials</th><th class="num">Supplies</th><th class="num">Hours</th><th class="num">Net labor</th><th class="num">Lump sums</th><th class="num">Workdays</th><th class="num">${missing.length ? 'Subtotal' : 'Price'}</th><th></th></tr></thead>
     <tbody>${rows.map(roomRow).join('')}${otherRow}${rows.length || otherRow ? '' : '<tr><td colspan="12" class="note">No rooms yet: add one below, then draw its trim in MODEL or add its scope items here.</td></tr>'}</tbody>
-    <tfoot><tr><td>Total</td>${cell('*', 'lf', dimensions(measures))}${cell('*', 'pieces', measures.some(x => x.recorded) ? measures.reduce((n, x) => n + x.pieces, 0) : '')}${cell('*', 'boards', esc(stockLabel(measures.flatMap(x => x.stock))))}${cell('*', 'materials', fm(materialCost(job)))}${cell('*', 'supplies', fm(job.consumables))}${cell('*', 'hours', hrs(job.hours.likely))}${cell('*', 'labor', fm(netLabor(job)))}${cell('*', 'items', fm(job.itemCost.likely))}${cell('*', 'days', days || '')}${cell('*', 'price', fm(job.price.likely))}<td></td></tr></tfoot></table></div>
+    <tfoot><tr><td>Total</td>${cell('*', 'lf', dimensions(measures))}${cell('*', 'pieces', measures.some(x => x.recorded) ? measures.reduce((n, x) => n + x.pieces, 0) : '')}${cell('*', 'boards', esc(stockLabel(measures.flatMap(x => x.stock))))}${cell('*', 'materials', fm(materialCost(job)))}${cell('*', 'supplies', fm(job.consumables))}${cell('*', 'hours', hrs(job.hours.likely))}${cell('*', 'labor', fm(netLabor(job)))}${cell('*', 'items', fm(job.itemCost.likely))}${cell('*', 'days', days || '')}${cell('*', 'price', m2(job.price.likely))}<td></td></tr></tfoot></table></div>
     ${addRoomHtml(job, prop)}${job.other.items.length ? '' : `<p class="es-itemacts"><button type="button" class="btn small" data-add-item="${esc(root.id)}">+ PROJECT-WIDE ITEM</button> <span class="note">work for the whole project rather than one room: permits, protection, a dumpster</span></p>`}
     <p class="note">Open a room for its cuts and stock allocation. Materials are installed products. Supplies are consumables. Net labor includes the ${pct(s.discount)} discount. Open a price for tax and adjustments. Room workdays show elapsed scheduled time and can overlap.</p></section>`;
   const set = (key, label, value, unit, step) => `<label class="es-set"><span>${esc(label)}</span><span><input type="number" min="0" step="${step}" inputmode="decimal" data-set="${key}" value="${value}">${unit ? `<i>${unit}</i>` : ''}</span></label>`;
-  const line = (label, v, k, sub, cls = '') => `<tr data-d="cost:${k}" class="lk ${cls}"><td>${esc(label)}${sub ? `<span class="note"> ${esc(sub)}</span>` : ''}</td><td class="num">${fm(v)}</td></tr>`;
+  const line = (label, v, k, sub, cls = '') => `<tr data-d="cost:${k}" class="lk ${cls}"><td>${esc(label)}${sub ? `<span class="note"> ${esc(sub)}</span>` : ''}</td><td class="num">${k === 'price' ? m2(v) : fm(v)}</td></tr>`;
   const build = `<section class="es-sec"><h2>How the price is built</h2>
     <div class="es-sets"><label class="es-set"><span>Who does it</span><span><select data-job-who aria-label="Who does the trim"><option value="">Published times</option>${installers().map(x => `<option value="${esc(x.id)}" ${s.who && s.who.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></span></label>${s.who ? `<label class="es-set"><span>${esc(s.who.name)}'s rate</span><span><input type="number" min="0" step="1" inputmode="decimal" data-who-rate value="${s.who.rate}"><i>$/hr</i></span></label>` : set('laborRate', 'Carpenter rate', s.laborRate, '$/hr', 1)}${set('contingency', 'Contingency', +(s.contingency * 100).toFixed(2), '%', 1)}${set('markup', 'Overhead and profit', +(s.markup * 100).toFixed(2), '%', 1)}${set('discount', 'Labor discount', +(s.discount * 100).toFixed(2), '%', 1)}${set('taxRate', 'Tax on materials', +(s.taxRate * 100).toFixed(3), '%', 0.125)}${set('sparePerMoulding', 'Spare boards each', s.sparePerMoulding, '', 1)}<label class="es-set"><span>Price book area</span><span><select data-cost-area aria-label="Prices for this area">${costAreas().map(a => `<option value="${esc(a.id)}" ${a.id === costAreaFor(root, prop) ? 'selected' : ''}>${esc(a.label + (a.factor !== 1 ? ' ×' + a.factor : ''))}</option>`).join('')}</select></span></label></div>
     <div class="es-tbl"><table class="es-t es-build"><tbody>
@@ -344,7 +355,7 @@ function bidsHtml(job) {
 
 const PCT = new Set(['contingency', 'markup', 'taxRate', 'discount']);
 // Where a project stands.
-const STATUSES = [['idea', 'Idea'], ['scoped', 'Scoped'], ['committed', 'Committed'], ['in-progress', 'In progress'], ['done', 'Done']];
+const STATUSES = [['idea', 'Idea'], ['scoped', 'Scoped'], ['planned', 'Planned'], ['committed', 'Committed'], ['in-progress', 'In progress'], ['done', 'Done']];
 
 function newJob(prop) {
   const p = { id: uid('proj'), name: 'New project', propertyId: prop.id, category: 'interior', status: 'idea', selected: true, startDate: '', notes: '', items: [], parentId: '', roomId: '', source: '' };
@@ -875,7 +886,7 @@ function costDetail(job, t, s, id) {
     markup: () => ({ title: fm(job.markup.likely), html: eq([fm(job.cost.likely + job.contingency.likely) + ' cost and contingency', '×', pct(s.markup)], fm(job.markup.likely)) }),
     discount: () => ({ title: fm(-job.discount.likely), html: eq([link('cost:labor', fm(job.labor.likely) + ' of labor'), '×', pct(s.discount)], fm(job.discount.likely)) + '<p>Applies to labor from drawn trim and to scope items with labor hours. Set the project’s labor discount above.</p>' }),
     tax: () => ({ title: fm(job.tax), html: eq([fm(job.materials) + ' in materials and supplies', '×', pct(s.taxRate)], fm(job.tax)) + '<p class="note">The taxable base includes installed materials and consumable supplies.</p>' }),
-    price: () => ({ title: fm(job.price.likely), html: cellDetail(job, t, s, '*', 'price').html }),
+    price: () => ({ title: m2(job.price.likely), html: cellDetail(job, t, s, '*', 'price').html }),
     hours: () => ({ title: hrs(job.hours.likely) + ' hrs', html: `<p>${link('cell:*|hours', 'Room by room')}</p>` }),
     days: () => ({ title: plural(job.schedule.days, 'working day'), html: `<p>${link('cell:*|days', 'Room by room')}</p>` }),
     order: () => ({ title: `${order} boards`, html: `<p>${link('cell:*|boards', 'The boards, room by room')}</p>` }),
@@ -886,26 +897,32 @@ function costDetail(job, t, s, id) {
 }
 
 // ---------- all projects: the program against the cap ----------
-function renderProgram(inner) {
+function renderProgram(inner, prop, selection, amounts) {
   const d = ws.data, cap = d.settings.budgetCap || 0;
   const tops = propertyProjects().filter(p => !p.parentId);
-  const sel = programTotals(propertyProjects());
-  const incomplete = tops.filter(p => p.unpricedRequiredProducts?.length && jobOf(p).tree.some(x => x.selected));
+  const sel = amounts.price;
+  const incomplete = selection.map(j => j.root).filter(p => p.unpricedRequiredProducts?.length);
+  const scopeList = selection.map(job => {
+    const names = job.rooms.map(r => r.name).filter(Boolean);
+    return `<li><div><b>${esc(job.root.name || 'Project')}</b>${names.length ? '<small>' + names.map(esc).join(', ') + '</small>' : ''}</div><span>${m2(job.price.likely)}</span></li>`;
+  }).join('');
   const warning = incomplete.length ? `<p class="es-note bad">Program subtotal excludes required materials for ${incomplete.map(p => esc(p.name)).join(', ')}.</p>` : '';
   const rows = tops.map(p => {
     const j = jobOf(p);
     return `<tr><td>${selectionBox(p)}</td>
       <td><a href="#/estimate?project=${encodeURIComponent(p.id)}" data-job="${esc(p.id)}"><b>${esc(p.name || 'Project')}</b></a>${p.unpricedRequiredProducts?.length ? ' · subtotal' : ''}</td><td>${esc((STATUSES.find(([k]) => k === p.status) || [0, p.status || ''])[1])}</td>
-      <td class="num">${fm(j.price.low)}</td><td class="num"><b>${fm(j.price.likely)}</b></td><td class="num">${fm(j.price.high)}</td><td class="num">${j.schedule.days || ''}</td></tr>`;
+      <td class="num">${m2(j.price.low)}</td><td class="num"><b>${m2(j.price.likely)}</b></td><td class="num">${m2(j.price.high)}</td><td class="num">${j.schedule.days || ''}</td></tr>`;
   }).join('');
   const left = cap - sel.likely;
-  inner.innerHTML = `<header class="es-head"><div class="es-kicker">All projects</div><h1>The program</h1>
-    <div class="es-acts"><button class="btn small" id="print-report">${icon('print')}PRINT REPORT</button></div></header>${warning}
+  inner.innerHTML = `<header class="es-head"><div class="es-kicker">${esc(prop.name)}</div><h1>Current selection</h1>
+    <div class="es-acts"><a class="btn small" href="#/documents">${icon('file')}DRAWINGS</a><a class="btn small" href="#/documents?job&amp;doc=summary">${icon('print')}PROJECT SUMMARY</a><button class="btn small" id="print-report">${icon('print')}PRINT REPORT</button></div></header>
+    <section class="es-sec" aria-label="Selected scope">${scopeList ? `<ul class="es-selection">${scopeList}<li><b>${incomplete.length ? 'Selected subtotal' : 'Selected total'}</b><strong>${m2(sel.likely)}</strong></li></ul>` : '<p>No projects selected. Check a project or room to include it.</p>'}
+    ${prop.programBrief ? `<div><h2>Client brief</h2><p>${esc(prop.programBrief)}</p></div>` : ''}${warning}</section>
     <section class="es-sec"><div class="es-sets"><label class="es-set"><span>Budget cap</span><span><input type="text" id="cap-input" value="${fm(cap)}" aria-label="Budget cap"></span><span id="cap-note" class="note ${capProblem ? 'bad' : ''}" ${capProblem ? 'role="alert"' : ''}>${capProblem ? esc(capProblem) : ''}</span></label></div></section>
-    <section class="es-sec"><div class="es-tbl"><table class="es-t"><thead><tr><th></th><th>Project</th><th>Status</th><th class="num">Low</th><th class="num">Likely</th><th class="num">High</th><th class="num">Days</th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="note">No projects.</td></tr>'}</tbody>
-      <tfoot><tr><td></td><td>In the program</td><td></td><td class="num">${fm(sel.low)}</td><td class="num" data-sel-total>${fm(sel.likely)}</td><td class="num">${fm(sel.high)}</td><td></td></tr>
+    <section class="es-sec"><h2>Project options</h2><div class="es-tbl"><table class="es-t"><thead><tr><th></th><th>Project</th><th>Status</th><th class="num">Low</th><th class="num">Likely</th><th class="num">High</th><th class="num">Days</th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="note">No projects.</td></tr>'}</tbody>
+      <tfoot><tr><td></td><td>${incomplete.length ? 'Selected subtotal' : 'Selected total'}</td><td></td><td class="num">${m2(sel.low)}</td><td class="num" data-sel-total>${m2(sel.likely)}</td><td class="num">${m2(sel.high)}</td><td></td></tr>
       <tr class="${left < 0 ? 'over' : ''}"><td></td><td>${left < 0 ? 'Over the cap' : 'Left under the cap'}</td><td></td><td></td><td class="num ${left < 0 ? 'over' : 'under'}">${fm(Math.abs(left))}</td><td></td><td></td></tr></tfoot></table></div>
-    <p class="note">A ticked project and its subprojects count in the program. Each price is the project's estimate: drawn trim and scope items with its markups.</p></section>`;
+    <p class="note">Each option shows its price for all rooms. Checked rooms and project-wide work make up the selected total.</p></section>`;
   const capIn = inner.querySelector('#cap-input');
   capIn.onchange = () => {
     const r = readMoney(capIn.value);
@@ -914,7 +931,7 @@ function renderProgram(inner) {
   };
   inner.querySelectorAll('[data-job]').forEach(a => a.onclick = e => { e.preventDefault(); go({ id: a.dataset.job }); });
   inner.querySelector('#print-report').onclick = () => printSheet(`<div class="sheet"><div class="sheet-page"><div class="s-head"><span class="s-brand">TIKSI</span><span class="s-doc">PROGRAM</span></div>
-    <h1>${esc((activeProperty() || {}).name || '')}: the program</h1>${warning}<p>Budget cap ${fm(cap)}; in the program ${fm(sel.likely)} (${fm(sel.low)} to ${fm(sel.high)}); ${left < 0 ? fm(-left) + ' over' : fm(left) + ' under'} the cap.</p>
+    <h1>${esc(prop.name)} · Current selection</h1>${warning}<p>${incomplete.length ? 'Selected subtotal' : 'Selected total'} ${m2(sel.likely)} (${m2(sel.low)} to ${m2(sel.high)}).</p>${scopeList ? `<ul>${scopeList}</ul>` : '<p>No projects selected.</p>'}<p>Budget cap ${fm(cap)}. ${left < 0 ? fm(-left) + ' over' : fm(left) + ' under'} the cap.</p>
     <table class="grid"><thead><tr><th>Project</th><th>In the program</th><th class="num">Low</th><th class="num">Likely</th><th class="num">High</th></tr></thead><tbody>
-    ${tops.map(p => { const j = jobOf(p); return `<tr><td>${esc(p.name)}${p.unpricedRequiredProducts?.length ? ' · subtotal' : ''}</td><td>${p.selected ? 'yes' : 'no'}</td><td class="num">${fm(j.price.low)}</td><td class="num">${fm(j.price.likely)}</td><td class="num">${fm(j.price.high)}</td></tr>`; }).join('')}</tbody></table></div></div>`);
+    ${tops.map(p => { const j = jobOf(p); return `<tr><td>${esc(p.name)}${p.unpricedRequiredProducts?.length ? ' · subtotal' : ''}</td><td>${j.tree.every(x => x.selected) ? 'Yes' : j.tree.some(x => x.selected) ? 'Partial' : 'No'}</td><td class="num">${m2(j.price.low)}</td><td class="num">${m2(j.price.likely)}</td><td class="num">${m2(j.price.high)}</td></tr>`; }).join('')}</tbody></table></div></div>`);
 }

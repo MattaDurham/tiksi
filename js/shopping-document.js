@@ -27,7 +27,7 @@ export function shoppingRows(groups, selectedTrim) {
     for (const row of selectedTrim(job)?.buy || []) {
       for (const line of row.lines) {
         add(job, { id: row.pid, name: row.title || row.short || row.pid, package: line.how === 'kit' ? 'kit' : ftin({ inches: line.lenIn }) + ' board',
-          buy: line.order, price: line.price, extension: line.ext, store: row.store, url: row.url,
+          buy: line.order, price: line.price, extension: line.ext, lengthIn:line.lenIn, store: row.store, url: row.url,
           date: row.seen }, true);
       }
     }

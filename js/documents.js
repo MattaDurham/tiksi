@@ -10,6 +10,7 @@ import { uid, touch, putFile, storeThumb } from './store.js';
 import { photoBytes } from './photos-store.js';
 import { pointsToMetres, DOCUMENT_DEFAULT_WIDTH } from './pins.js';
 import { working } from './work-in-progress.js';
+import { safeUrl } from './material-identity.js';
 
 const THUMB_MAX = 360;
 let pdfjs = null;
@@ -52,16 +53,22 @@ export async function renderPdfPage(id, page, longPx, buffer, followLinks = fals
   await pg.render({ canvasContext: ctx, viewport: vp, canvas: c }).promise;
   const links = [];
   if (followLinks) for (const annotation of await pg.getAnnotations()) {
-    if (!annotation.dest) continue;
+    const url = safeUrl(annotation.url);
+    if (!annotation.dest && !url) continue;
     try {
-      const dest = typeof annotation.dest === 'string' ? await doc.getDestination(annotation.dest) : annotation.dest;
-      if (!dest?.length) continue;
-      const to = (typeof dest[0] === 'number' ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
-      if (to < 1 || to > doc.numPages) continue;
+      let target;
+      if (url) target = { url };
+      else {
+        const dest = typeof annotation.dest === 'string' ? await doc.getDestination(annotation.dest) : annotation.dest;
+        if (!dest?.length) continue;
+        const to = (typeof dest[0] === 'number' ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
+        if (to < 1 || to > doc.numPages) continue;
+        target = { page: to };
+      }
       const [x1, y1, x2, y2] = annotation.rect;
       const [ax, ay] = base.convertToViewportPoint(x1, y1);
       const [bx, by] = base.convertToViewportPoint(x2, y2);
-      links.push({ page: to, x: Math.min(ax, bx) / base.width, y: Math.min(ay, by) / base.height,
+      links.push({ ...target, x: Math.min(ax, bx) / base.width, y: Math.min(ay, by) / base.height,
         w: Math.abs(bx - ax) / base.width, h: Math.abs(by - ay) / base.height });
     } catch { /* An unresolved annotation cannot navigate. */ }
   }
