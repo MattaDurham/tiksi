@@ -1,7 +1,7 @@
 // Both the native drawing and the printable client document use these rows, including
 // the source's precision and any amounts the earlier proposal did not break out.
 import { escapeHtml, fmtDate, isoToday, ws } from './store.js';
-import { compareProposals, proposalSnapshot, resolveProposalBaseline } from './proposal-changes.js';
+import { compareProposals, proposalSnapshot, resolveProposalBaseline, retainedProposalScope } from './proposal-changes.js';
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const quantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -68,13 +68,24 @@ export function proposalChangeContent(property, job) {
         figure(project.amounts.netLabor, 'money'), figure(project.amounts.total, 'money')])));
     return content;
   }
-  const changes = compareProposals(baseline.snapshot, snapshot, baseline.changeNotes || []);
-  const incomplete = !!(snapshot.incomplete || baseline.snapshot.incomplete);
+  const retained = retainedProposalScope(baseline, snapshot);
+  const earlier = retained?.snapshot || baseline.snapshot;
+  let notes = baseline.changeNotes || [];
+  if (retained) {
+    content.retainedScope = {excludedProjectIds:retained.excludedProjectIds, sentTotal:retained.sentTotal,
+      excludedTotal:retained.credit, earlierTotal:retained.earlier};
+    content.notes.push('The emailed proposal totaled ' + figure(retained.sentTotal, 'money') + '. The client declined ' +
+      retained.names.join(', ') + ' (' + figure(retained.credit, 'money') + '), leaving ' + figure(retained.earlier, 'money') + ' of earlier work for comparison.');
+    notes = notes.filter(n => !n.coveredProjectIds?.length || !n.coveredProjectIds.every(id => retained.excludedProjectIds.includes(id)));
+  }
+  const changes = compareProposals(earlier, snapshot, notes);
+  const incomplete = !!(snapshot.incomplete || earlier.incomplete);
   if (incomplete) content.notes.push('A selection has required products without a verified price. Its amount covers the priced work only.');
   const total = changes.financial.find(row => row.key === 'total');
   if (total && !incomplete && Number.isFinite(total.change)) {
-    content.summary = total.change === 0 ? 'The proposal total is unchanged at ' + figure(total.after, 'money') + '.' :
-      'The proposal ' + (total.change > 0 ? 'increases' : 'decreases') + ' by ' + figure(Math.abs(total.change), 'money') +
+    const subject = retained ? 'The price of the retained work' : 'The proposal';
+    content.summary = total.change === 0 ? subject + ' is unchanged at ' + figure(total.after, 'money') + '.' :
+      subject + ' ' + (total.change > 0 ? 'increases' : 'decreases') + ' by ' + figure(Math.abs(total.change), 'money') +
       ', from ' + figure(total.before, 'money') + ' to ' + figure(total.after, 'money') + '.';
   }
   const costKeys = ['total', 'materialsAndSupplies', 'netLabor', 'tax'];
@@ -96,7 +107,7 @@ export function proposalChangeContent(property, job) {
   const storedMaterials = changes.financial.filter(row => ['materials', 'supplies'].includes(row.key));
   if (storedMaterials.some(row => row.before != null || row.after != null)) {
     const split = priceSection('Materials and supplies breakdown', storedMaterials, ['materials', 'supplies'], false);
-    if (storedMaterials.some(row => row.before == null) && Number.isFinite(baseline.snapshot.amounts?.materialsAndSupplies)) {
+    if (storedMaterials.some(row => row.before == null) && Number.isFinite(earlier.amounts?.materialsAndSupplies)) {
       split.note = 'The earlier proposal combined materials and supplies in one amount.';
     }
     content.sections.push(split);
@@ -118,13 +129,18 @@ export function proposalChangeContent(property, job) {
       'The published totals include a difference of ' + figure(remainder, 'money', true) + ' beyond the itemized price changes.');
   }
   const sources = [];
-  const priorSource = sourceCitation(baseline.snapshot.source);
+  const priorSource = sourceCitation(earlier.source);
   if (priorSource) sources.push(['Earlier proposal', priorSource]);
-  for (const note of baseline.snapshot.notes || []) if (typeof note === 'string' && sourceCitation(note)) {
+  for (const note of earlier.notes || []) if (typeof note === 'string' && sourceCitation(note)) {
     sources.push(['Earlier proposal note', sourceCitation(note)]);
   }
   for (const row of changes.scope) if (sourceCitation(row.source)) sources.push([row.subject, sourceCitation(row.source)]);
   if (sources.length) content.sections.push(section('Sources and proposal notes', ['Reference', 'Record'], [.25, .75], sources));
+  if (retained) {
+    const headings = {'Earlier proposal':'Earlier retained work', 'Earlier quantity and cost':'Retained quantity and cost',
+      'Earlier quantity and hours':'Retained quantity and hours'};
+    for (const group of content.sections) group.headers = group.headers.map(h => headings[h] || h);
+  }
   return content;
 }
 

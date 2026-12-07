@@ -41,6 +41,37 @@ function example() {
 }
 const sheetText = s => s.viewports.map(v => v.text || '').join('\n');
 
+test('an agreed omission compares the remaining historical work on screen, in print and on the saved drawing', () => {
+  const {data, prop} = example();
+  ws.data = data;
+  useJobRules();
+  const job = () => selectedDocumentJobs(data.projects, data.settings.programStart);
+  const old = {version:1, amounts:{total:600, hours:25}, projects:[{id:'ra',name:'Rail'},
+    {id:'declined',name:'Shelf',amounts:{total:125.045}}], tasks:[{id:'shelf',name:'Install shelf',hours:2}]};
+  const kept = {version:1, amounts:{total:474.95,hours:23}, projects:[{id:'ra',name:'Rail'}], tasks:[]};
+  const record = {kind:'sent',label:'March issue',documentId:'march',pdfHash:'abc',snapshot:old,
+    comparisonScope:{sourcePdfHash:'abc',excludedProjectIds:['declined'],snapshot:kept}};
+  prop.proposalBaseline = record;
+  const history = JSON.stringify(old);
+  const copy = proposalChangeDocument(proposalChangeContent(prop, job()),{print:true}).html;
+  const drawing = workingDrawingSet(prop);
+  const sheets = drawing.sheets.filter(s => s.number.startsWith('G-003')).map(sheetText).join(' ').replace(/\s+/g,' ');
+  for (const text of [copy,sheets]) {
+    for (const label of ['$198.32','$474.95','$673.27','$600.00','$125.05','Earlier retained work']) assert.ok(text.includes(label),label);
+    assert.doesNotMatch(text,/Install shelf/);
+  }
+  assert.deepEqual(drawing.comparedTo.retainedScope,{excludedProjectIds:['declined'],sentTotal:600,excludedTotal:125.05,earlierTotal:474.95});
+  assert.equal(JSON.stringify(old),history);
+  record.comparisonScope.sourcePdfHash='another issue';
+  assert.match(proposalChangeContent(prop,job()).summary,/\$73\.27/);
+  record.comparisonScope.sourcePdfHash='abc';
+  kept.amounts.total=450;
+  assert.match(proposalChangeContent(prop,job()).summary,/\$73\.27/);
+  kept.amounts.total=474.95;
+  data.projects.push({id:'declined',name:'Shelf',propertyId:prop.id,selected:true,items:[{id:'s',name:'Install shelf',qty:1,likely:10}]});
+  assert.equal(proposalChangeContent(prop,job()).retainedScope,undefined);
+});
+
 test('the recorded issue and checked work feed the same printable and native change log', () => {
   const { data, prop, rail, b, other, panel } = example();
   ws.data = data;
