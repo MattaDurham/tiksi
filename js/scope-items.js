@@ -178,7 +178,7 @@ function optionContext(project, root) {
 
 // A scope task can reference the specified stock and also consume adhesive or fasteners.
 // Product links identify the task's material; the buy list owns its whole-package charge.
-function materialDetails(project, it, job, prods) {
+function materialDetails(project, it, job, prods, group) {
   const used = Object.keys(it.supplyUse || {}).filter(id => it.supplyUse[id] > 0);
   const roomSupplyIds = new Set(project.items.flatMap(x => Object.keys(x.supplyUse || {})));
   const ordered = job.supplyOrder.rows, catalog = job.root.job?.supplyCatalog || [];
@@ -210,7 +210,8 @@ function materialDetails(project, it, job, prods) {
   const table = (list, showPrice) => '<ul>' + list.map(p => product(p, showPrice)).join('') + '</ul>';
   return (roomPanels.length ? '<h4>Room panel specification</h4>' + table(roomPanels, true) : '') +
     (taskProducts.length ? '<h4>Products linked to this task</h4>' + table(taskProducts, false) : '') +
-    (!roomPanels.length && !taskProducts.length && !used.length ? '<p class="note">No product is linked to this task.</p>' : '');
+    (!roomPanels.length && !taskProducts.length && !used.length ? '<p class="note">' +
+      ((group.hours > 0 || it.sharedPrepWith) && !group.materials && !group.supplies ? 'Labor-only task' : 'No product is linked to this task.') + '</p>' : '');
 
 }
 
@@ -253,7 +254,7 @@ export function groupCostsHtml(group, settings) {
 function itemEditors(group, problem) {
   const {item, children} = group;
   const inputs = [item, ...children].map(it => {
-    const qty = it !== item ? `<label>Quantity<input type="number" min="0" step="any" class="es-cell narrow" data-si-f="qty" value="${esc(it.qty ?? 1)}"></label>` : '';
+    const qty = it !== item ? `<label>Name<input type="text" class="es-cell text" data-si-f="name" value="${esc(it.name || '')}"></label><label>Unit<input type="text" class="es-cell unit" data-si-f="unit" value="${esc(it.unit || 'ea')}"></label><label>Quantity<input type="number" min="0" step="any" class="es-cell narrow" data-si-f="qty" value="${esc(it.qty ?? 1)}"></label>` : '';
     const rates = hasItemBreakdown(it) ? `<label>Direct material per unit<input class="es-cell wide" type="text" inputmode="decimal" data-si-money="materialsEach" value="${dollars(it.materialsEach || 0)}"></label>
       <label>Hours per unit<input class="es-cell narrow" type="number" min="0" step="any" data-si-f="hoursEach" value="${esc(it.hoursEach || 0)}"></label>` : '';
     const warning = problem?.id === it.id && it !== item ? `<p role="alert" class="bad">${esc(problem.text)}</p>` : '';
@@ -283,7 +284,7 @@ export function itemDetailHtml(project, it, job, group) {
   const prods = productsFor(it), photos = sitePhotosFor(it), n = priceNote(it), t = it.takeoff;
   const after = (it.deps || [])[0] || '';
   const split = hasItemBreakdown(it);
-  const material = materialDetails(project, it, job, prods);
+  const material = materialDetails(project, it, job, prods, group);
   return `<div class="si-det">
     ${optionContext(project, job.root)}
     ${material}

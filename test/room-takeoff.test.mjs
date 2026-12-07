@@ -14,7 +14,7 @@ test('native room counts purchased stock including spares and keeps dollars sepa
 
 test('recorded room includes native cuts once, with panel area and pooled stock shares', () => {
   const measured = {includesNativeTrim: true, lines: [
-    {kind: 'trim', lengthIn: 60, quantity: 2}, {kind: 'panel', lengthIn: 36, quantity: 3},
+    {kind: 'trim', lengthIn: 62, installedLengthIn: 60, quantity: 2}, {kind: 'panel', lengthIn: 36, quantity: 3},
     {kind: 'backing', lengthIn: 100, quantity: 1}], areaSf: 8,
     stock: [{kind: 'pack', quantity: 0.4}, {kind: 'board', quantity: 2}]};
   const takeoff = roomTakeoff({...room, project: {scopeTakeoff: measured}}, trim);

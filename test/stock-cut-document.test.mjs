@@ -35,3 +35,12 @@ test('reuses drawn trim stock positions when a measured takeoff has not replaced
   room.project.scopeTakeoff = {...takeoff,includesNativeTrim:true};
   assert.doesNotMatch(stockCutDocument([{root:{id:'job'},rooms:[room],trim}],[]).html,/N04/);
 });
+
+test('a drawn-trim purchase ID opens the measured board schedule for its exact listing', () => {
+  const catalog = { drawn: {url:'https://example.com/stock'} };
+  const actual = products.map(p => p.id === 'p' ? {...p,url:'https://example.com/stock'} : p);
+  const jobs = [{...groups[0],trim:{catalog}}];
+  const {html} = stockCutDocument(jobs,actual,{supplyId:'drawn'});
+  assert.match(html,/B1/);
+  assert.doesNotMatch(html,/Grooved sheet/);
+});

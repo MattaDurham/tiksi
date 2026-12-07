@@ -91,12 +91,38 @@ function go(t) {
   el?.querySelector('.es-main')?.scrollTo(0, 0);
 }
 
+// A shared estimate address opens the task within its room, including grouped stock records.
+function linkedScope() {
+  const q = new URLSearchParams(location.hash.split('?')[1]);
+  if (!q.has('item')) return null;
+  hist = []; hpos = -1; open.clear();
+  const addressed = projectById(q.get('project'));
+  if (!addressed || addressed.propertyId !== activeProperty()?.id || target().id !== rootOf(addressed).id) return null;
+  const job = jobOf(addressed), itemId = q.get('item');
+  const part = [...job.rooms, {...job.other, key: 'other'}].find(p => p.items.some(it => it.id === itemId));
+  if (!part) return null;
+  const group = scopeCostGroups(part.items, job).find(g => g.item.id === itemId || g.children.some(it => it.id === itemId));
+  if (!group) return null;
+  open.add(part.key); lastRoom = part.key;
+  hist = ['item:' + itemId]; hpos = 0;
+  return {itemId, groupId: group.item.id};
+}
+
 export function mount(root) {
   el = root;
   // The model opened beside the page outlines the project shown.
+  const focus = linkedScope();
   offBeside = whenModelBeside(() => { outlined = ''; shownJob = ''; render(true); });
   off = onChange(() => { clearTimeout(timer); timer = setTimeout(() => { if (el && !el.querySelector('.es :is(input:not([type=checkbox]),select,textarea):focus')) render(true); }, 150); });
   render();
+  if (focus) {
+    const group = el.querySelector(`[data-task-breakout="${CSS.escape(focus.groupId)}"]`);
+    if (group) {
+      group.open = true;
+      if (focus.itemId !== focus.groupId && group.querySelector('details')) group.querySelector('details').open = true;
+      el.querySelector(`tr[data-si="${CSS.escape(focus.groupId)}"]`)?.scrollIntoView({block: 'nearest'});
+    }
+  }
 }
 export function unmount() { closeMenu(); clearTimeout(timer); if (off) off(); off = null; if (offBeside) offBeside(); offBeside = null; el = null; capProblem = ''; itemProblem = null; outlined = ''; shownJob = ''; paintedKey = ''; setScopeTarget(null); }
 export function undo() { if (restoreProjectEdit('undo')) render(true); }
@@ -765,7 +791,7 @@ function cellDetail(job, t, s, key, col) {
         const cost = materials ? task.materials : task.supplies;
         return cost ? [`<li>${link('item:' + task.item.id, esc(task.item.name))} · ${m2(cost)}</li>`] : [];
       }).join('')}${(r.unassignedPurchases || []).filter(p => p.costType === (materials ? 'material' : 'supply')).map(p =>
-        `<li>${esc(p.product || p.id)} · ${m2(p.amount)}</li>`).join('')}</ul>`;
+        `<li>${job.supplyOrder.rows.some(row => row.id === p.id) ? link('supply:' + p.id, esc(p.product || p.id)) : esc(p.product || p.id)} · ${m2(p.amount)}</li>`).join('')}</ul>`;
     return {kind, title: m2(value(x)) + (materials ? ' in installed materials' : ' in consumable supplies'), sub: where,
       html: body + '<p><a href="#/documents?job&amp;doc=shopping">Open shopping list in Documents</a></p>'};
   }

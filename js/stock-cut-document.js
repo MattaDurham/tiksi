@@ -12,12 +12,12 @@ export function stockAnchor(projectId, supplyId) {
   return 'cuts-' + [projectId, supplyId].map(v => encodeURIComponent(String(v))).join(':');
 }
 
-function endDetails(line) {
+function endDetails(line, common) {
   const notes = [];
   if (line.squareBlankBeforeMiterIn > 0) notes.push('Crosscut square blank to ' + dim(line.squareBlankBeforeMiterIn) + ' before cutting the miter.');
-  if (line.roughRipWidthIn > 0) notes.push('Rough rip ' + dim(line.roughRipWidthIn) + ' · exposed face ' + dim(line.exposedWidthIn));
+  if (line.roughRipWidthIn > 0 && (common.roughRipWidthIn == null || Math.abs(common.roughRipWidthIn - line.roughRipWidthIn) > .001 || Math.abs(common.exposedWidthIn - line.exposedWidthIn) > .001)) notes.push('Rough rip ' + dim(line.roughRipWidthIn) + ' · exposed face ' + dim(line.exposedWidthIn));
   else if (line.ripWidthIn > 0) notes.push('Rip to ' + dim(line.ripWidthIn));
-  if (line.endTreatment) notes.push(line.endTreatment);
+  if (line.endTreatment && line.endTreatment !== common.endTreatment) notes.push(line.endTreatment);
   if (line.endLeft || line.endRight) notes.push([line.endLeft, line.endRight].map((v,i) => v && (i ? 'Right ' : 'Left ') + v).filter(Boolean).join(' · '));
   for (const notch of line.notches || []) {
     notes.push('Notch ' + dim(notch.widthIn) + ' × ' + dim(notch.heightIn) + ', left ' + dim(notch.leftIn) + ', bottom ' + dim(notch.bottomIn));
@@ -25,7 +25,7 @@ function endDetails(line) {
   return notes.join(' ');
 }
 
-function boardCard(board, stock, byMark, roomName) {
+function boardCard(board, stock, byMark, roomName, common) {
   const length = board.lengthIn ?? stock.lengthIn;
   const parts = board.cuts.map(record => {
     const c = typeof record === 'string' ? {mark: record} : record;
@@ -43,10 +43,10 @@ function boardCard(board, stock, byMark, roomName) {
   }).join('');
   const drop = board.offcutIn ?? board.remainingIn;
   const rows = parts.map(({line,mark,start,end,finished}, i) => '<tr>' +
-    [i+1, mark, line.name || '', dim(start) + ' – ' + dim(end), dim(finished), endDetails(line)].map(cell).join('') + '</tr>').join('');
+    [i+1, mark, line.name || '', dim(start) + ' – ' + dim(end), dim(finished), endDetails(line,common)].map(cell).join('') + '</tr>').join('');
   const gap = board.gapIn > 0 ? ' · Cut spacing ' + dim(board.gapIn) : '';
   return '<section class="cu-board"><h5>' + esc(board.mark) + ' · ' + esc(dim(length)) + '</h5>' +
-    '<p>' + esc(roomName) + (Number.isFinite(drop) ? ' · Usable offcut ' + esc(dim(drop)) : '') + esc(gap) + '</p>' +
+    '<p class="cu-stats">' + esc(roomName) + (Number.isFinite(drop) ? ' · Usable offcut ' + esc(dim(drop)) : '') + esc(gap) + '</p>' +
     (parts.length ? (segments ? '<div class="cu-strip" aria-label="Cut order along the stock">' + segments + '</div>' : '') +
       table(['#','Cut mark','Location / part','Stock stations','Finish length','Cut details'], rows) : '<p>Keep whole as spare.</p>') + '</section>';
 }
@@ -81,7 +81,11 @@ function roomStock(stock, takeoff, roomName) {
   const lines = takeoff.lines.filter(p => p.productId === stock.productId);
   const byMark = new Map(lines.map(p => [p.mark,p]));
   const boards = stock.boards || stock.layout || [];
-  let layouts = boards.map(b => boardCard(b,stock,byMark,roomName)).join('');
+  const first = lines[0] || {}, common = {};
+  if (first.endTreatment && lines.every(p => p.endTreatment === first.endTreatment)) common.endTreatment = first.endTreatment;
+  const full = lines.find(p => p.roughRipWidthIn > 0 && Math.abs(p.roughRipWidthIn - p.stockWidthIn) < .001);
+  if (full) { common.roughRipWidthIn = full.roughRipWidthIn; common.exposedWidthIn = full.exposedWidthIn; }
+  let layouts = boards.map(b => boardCard(b,stock,byMark,roomName,common)).join('');
   let spare = stock.spareBoards ?? (Number.isFinite(stock.allocatedBoards) ? Math.max(0,stock.allocatedBoards - boards.length) : 0);
   if (stock.kind === 'sheet') {
     const sheets = new Map();
@@ -98,6 +102,8 @@ function roomStock(stock, takeoff, roomName) {
     Number.isFinite(stock.factoryEndTrimIn) && 'Trim ' + dim(stock.factoryEndTrimIn) + ' at each stock end',
     spare > 0 && 'Keep ' + spare + ' full ' + (stock.kind === 'sheet' ? 'sheet' : 'board') + (spare === 1 ? '' : 's') + ' in reserve'
   ].filter(Boolean);
+  if (full) conditions.push('Standard rough rip ' + dim(full.roughRipWidthIn) + ' · exposed face ' + dim(full.exposedWidthIn) + '. Exceptions appear on the cut row.');
+  if (common.endTreatment) conditions.push(common.endTreatment);
   return '<h4>' + esc(roomName) + '</h4>' + (conditions.length ? '<p>' + esc(conditions.join(' · ')) + '</p>' : '') + layouts + unassigned;
 }
 
@@ -118,7 +124,7 @@ function nativeStock(trim, room) {
 
 export function stockCutDocument(groups, products = [], options = {}) {
   const sections = [];
-  const names = new Map(products.map(p => [p.id, p.name]));
+  const productById = new Map(products.map(p => [p.id, p]));
   for (const job of groups) {
     if (options.projectId && job.root.id !== options.projectId) continue;
     const byStock = new Map();
@@ -128,9 +134,14 @@ export function stockCutDocument(groups, products = [], options = {}) {
       const stocks = [...(takeoff?.stock || [])];
       if (!takeoff?.includesNativeTrim) stocks.push(...nativeStock(job.trim,room));
       for (const stock of stocks) {
-        if ((options.supplyId && stock.supplyId !== options.supplyId) || (options.productId && stock.productId !== options.productId)) continue;
+        if (options.productId && stock.productId !== options.productId) continue;
+        if (options.supplyId && stock.supplyId !== options.supplyId) {
+          // Drawn-trim catalog IDs and a project's supply IDs can identify the same listing.
+          const catalogUrl = job.trim?.catalog?.[options.supplyId]?.url;
+          if (!catalogUrl || catalogUrl !== productById.get(stock.productId)?.url) continue;
+        }
         const id = stock.supplyId || stock.productId;
-        if (!byStock.has(id)) byStock.set(id, {name:names.get(stock.productId) || stock.name || id,rooms:[]});
+        if (!byStock.has(id)) byStock.set(id, {name:productById.get(stock.productId)?.name || stock.name || id,rooms:[]});
         byStock.get(id).rooms.push(roomStock(stock, stock.lines ? {lines:stock.lines} : takeoff, room.name));
       }
     }
@@ -154,5 +165,14 @@ const cutStyle = `
 .cu-strip span {position:absolute;top:0;height:100%;background:#9fc1af;color:#101b15;border-right:1px solid #45564c;box-sizing:border-box;text-align:center;font:11px/17px system-ui;overflow:hidden}
 .cu-sheet {width:110px;border:1px solid #626d65;display:block;margin:.5em 0;background:#eeeae1;print-color-adjust:exact}
 .cu-sheet rect {fill:#bfdbcb;stroke:#45564c;stroke-width:.2}.cu-sheet text {font:2.5px system-ui;fill:#111;text-anchor:middle;dominant-baseline:middle}
-@media print {.jd-cuts {padding:0}.jd-cuts details::details-content {display:contents;content-visibility:visible}.jd-cuts .cu-strip,.jd-cuts .cu-sheet {-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media print {
+.jd-cuts {padding:0;font:9pt/1.18 Arial,sans-serif}
+.jd-cuts .cu-board {padding:.18em 0;margin:.35em 0}
+.jd-cuts .cu-board h5 {display:inline;margin:0;font-size:9.2pt}
+.jd-cuts .cu-board .cu-stats {display:inline;margin-left:1em;font-size:8pt}
+.jd-cuts .cu-strip {height:8px;margin:2px 0}
+.jd-cuts .cu-strip span {font-size:7px;line-height:8px}
+.jd-cuts .cu-board td,.jd-cuts .cu-board th {padding:1px 3px;font:8pt/1.13 Arial,sans-serif}
+.jd-cuts .cu-board th {font-weight:bold}
+.jd-cuts details::details-content {display:contents;content-visibility:visible}.jd-cuts .cu-strip,.jd-cuts .cu-sheet {-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 `;

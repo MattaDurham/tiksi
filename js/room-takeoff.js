@@ -35,7 +35,7 @@ export function stockLabel(stock) {
     const unit = row.kind || 'unit';
     byKind.set(unit, (byKind.get(unit) || 0) + row.quantity);
   }
-  return [...byKind].map(([unit, n]) => qty(n) + ' ' + unit + (n === 1 ? '' : 's')).join(' + ');
+  return [...byKind].map(([unit, n]) => qty(n) + ' ' + unit + (Math.abs(n - 1) < 1e-9 ? '' : 's')).join(' + ');
 }
 
 // Span on the same working-day axis as the total. Overlapping work is counted once.
