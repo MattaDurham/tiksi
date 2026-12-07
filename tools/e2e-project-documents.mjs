@@ -111,7 +111,8 @@ try {
     const project = (id, name, selected, price) => ({ id, name, propertyId: prop.id, selected, category: 'interior',
       status: 'scoped', startDate: '', notes: '', items: [{ id: id + '-item', name: 'Install ' + name,
         qty: 1, unit: 'ls', low: price, likely: price, high: price, durationDays: 1, elementIds: [], deps: [], status: 'todo' }] });
-    s.ws.data.projects.push(project('option-a', 'Cap A', true, 127.25), project('option-b', 'Cap B', false, 249.50));
+    s.ws.data.projects.push(project('option-a', 'Cap A', true, 117.25), project('shelf', 'Shelf', true, 10),
+      project('option-b', 'Cap B', false, 249.50));
     s.touch(); await (await import('/js/disk-workspace.js')).diskWorkspace.sync();
   });
   await page.goto(origin + '/#/documents');
@@ -150,6 +151,17 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-inspector]')?.textContent.includes('Last proposal sent · 2026-02-19'));
   await page.goto(origin + '/#/documents');
   await page.locator('[data-toolbar] a[href*="estimate"]').click();
+  await page.locator('[data-sel="shelf"]').first().uncheck();
+  await page.waitForFunction(() => document.querySelector('[data-sel-total]')?.textContent.includes('$117.25'));
+  await page.evaluate(async () => {
+    const { activeProperty, touch } = await import('/js/store.js');
+    const { workingDrawingSet } = await import('/js/working-drawing-set.js');
+    const property = activeProperty();
+    property.proposalBaseline.comparisonScope = { sourcePdfHash: property.proposalBaseline.pdfHash,
+      excludedProjectIds: ['shelf'], snapshot: workingDrawingSet(property).proposalSnapshot };
+    touch();
+    await (await import('/js/disk-workspace.js')).diskWorkspace.sync();
+  });
   await page.locator('[data-sel="option-a"]').first().uncheck();
   await page.locator('[data-sel="option-b"]').first().check();
   await page.goto(origin + '/#/documents');
@@ -158,6 +170,8 @@ try {
   await page.locator('[data-save]').click();
   await page.waitForFunction(() => /^(Saved |The PDF could not)/.test(document.querySelector('[data-status]')?.textContent || ''), null, {timeout:90000});
   assert.match(await page.locator('[data-status]').textContent(), /^Saved /);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('.dc-paper svg')?.textContent.includes('$249.50'));
   const basis = await page.evaluate(async () => {
     const p = (await import('/js/store.js')).activeProperty();
     const { resolveProposalBaseline } = await import('/js/proposal-changes.js');
@@ -167,7 +181,9 @@ try {
   assert.equal(basis.n, 2); assert.equal(basis.amount, 249.5);
   assert.equal(basis.basis.documentId, saved.documentId); assert.equal(basis.basis.snapshot.amounts.total, 127.25);
   assert.deepEqual(basis.comparedTo, {kind:'sent', date:'2026-02-19', label:basis.basis.label,
-    documentId:saved.documentId, pdfHash:saved.hash}, 'preparing a different proposal keeps the sent baseline');
+    documentId:saved.documentId, pdfHash:saved.hash,
+    retainedScope:{excludedProjectIds:['shelf'],sentTotal:127.25,excludedTotal:10,earlierTotal:117.25}},
+    'the saved drawing reopens with the sent baseline and the agreed scope credit');
   await page.goto(origin + '/#/documents?file=' + encodeURIComponent(basis.documentId));
   await page.locator('[data-sent-date]').fill('2026-02-12');
   await page.locator('[data-mark-sent]').click();

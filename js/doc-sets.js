@@ -189,6 +189,14 @@ export function normalizeViewport(v) {
 }
 const MODEL_KINDS = ['plan', 'section', 'elevation', 'view3d'];
 
+function retainedComparison(scope) {
+  if (!Array.isArray(scope?.excludedProjectIds) || !scope.excludedProjectIds.length ||
+      !scope.excludedProjectIds.every(id => typeof id === 'string') ||
+      ![scope.sentTotal, scope.excludedTotal, scope.earlierTotal].every(Number.isFinite)) return {};
+  const { excludedProjectIds, sentTotal, excludedTotal, earlierTotal } = scope;
+  return { retainedScope: { excludedProjectIds: [...excludedProjectIds], sentTotal, excludedTotal, earlierTotal } };
+}
+
 export function normalizeSet(s) {
   if (!s || typeof s !== 'object') return null;
   const tb = s.titleBlock && typeof s.titleBlock === 'object' ? s.titleBlock : {};
@@ -217,6 +225,7 @@ export function normalizeSet(s) {
       ...(r.comparedTo && ['sent', 'saved'].includes(r.comparedTo.kind) ? { comparedTo: {
         kind: r.comparedTo.kind, label: str(r.comparedTo.label), date: str(r.comparedTo.date),
         documentId: str(r.comparedTo.documentId), pdfHash: str(r.comparedTo.pdfHash),
+        ...retainedComparison(r.comparedTo.retainedScope),
       } } : {}),
       ...(r.openingMarks && typeof r.openingMarks === 'object' ? { openingMarks: Object.fromEntries(Object.entries(r.openingMarks)
         .filter(([id, mark]) => ID_RE.test(id) && typeof mark === 'string' && /^[DW][1-9][0-9]{0,8}$/.test(mark))) } : {}),
