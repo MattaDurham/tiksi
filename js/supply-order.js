@@ -14,3 +14,14 @@ export function allocateSupply(row, stock) {
   const price = tiers.length === 1 ? tiers[0].price : row.price;
   return { ...row, carried: used, demand: need, packages, price, ext: packages * price };
 }
+
+// A project can buy the same catalog unit from another store. Keep the observed offer
+// attached to the price actually used after package tiers and manual overrides.
+export function purchaseEvidence(row, offer) {
+  if (!offer || offer.supplyId !== row.id || !Number.isFinite(offer.price) ||
+      offer.price <= 0 || Math.abs(row.price - offer.price) > 0.000001 ||
+      !/^https?:\/\//i.test(offer.source || '') || !offer.supplier || !offer.date) return row;
+  return { ...row, store: offer.supplier, url: offer.source, priceSourceUrl: offer.source,
+    priceCheckedAt: offer.date, seen: offer.date, basis: offer.observation || row.basis,
+    pickupObservation: offer.observation || '' };
+}
