@@ -10,12 +10,17 @@
 // Printed from the browser (PRINT, then Save as PDF for a PDF with real text).
 
 import { ws, touch, onChange, activeProperty, propertyProjects, itemPriced, escapeHtml, fmtMoney, fmtDate, isoToday } from './store.js';
-import { selectedJobGroups, jobAmounts, trimForBook } from './job.js';
-import { programSchedule, workday, wholeDays } from './program.js';
+import { jobAmounts, trimForBook } from './job.js';
+import { selectedDocumentJobs, selectedDocumentRooms } from './document-selection.js';
+export { selectedDocumentJobs, selectedDocumentRooms };
+import { workday } from './program.js';
 import { trimPackageHtml } from './trim-package-doc.js';
 import { trimStyle } from './trims.js';
 import { shoppingDocument, shoppingRows } from './shopping-document.js';
 import { stockCutDocument } from './stock-cut-document.js';
+import { proposalChangeContent, proposalChangeDocument } from './proposal-change-document.js';
+import { resolveProposalBaseline } from './proposal-changes.js';
+import { safeUrl } from './material-identity.js';
 import { scopeTakeoffDocument, missingProductNotice } from './scope-takeoff-document.js';
 import { printSheet } from './print-sheet.js';
 import { icon } from './icons.js';
@@ -23,6 +28,7 @@ import { icon } from './icons.js';
 const esc = escapeHtml;
 const DOCS = [
   ['summary', 'Summary', 'Materials, hours and labor by room and project'],
+  ['changes', 'Change log', 'Compare the previous proposal with the current selection'],
   ['shopping', 'Shopping list', 'Whole boards, sheets and supply packages to purchase'],
   ['cuts', 'Cut list', 'Cut marks, dimensions and offcuts for each stock board or sheet'],
   ['package', 'Trim package', 'Buy list, every wall with its boards, cut lists, the installer bid form and the price build-up'],
@@ -39,53 +45,26 @@ export function mount(root) {
   el = root;
   const wanted = new URLSearchParams(location.hash.split('?')[1]).get('doc');
   if (DOCS.some(([id]) => id === wanted)) docId = wanted;
-  off = onChange(() => { clearTimeout(timer); timer = setTimeout(() => { if (el && !el.querySelector('.jd-side :focus')) render(); else paper(); }, 200); });
+  off = onChange(() => { clearTimeout(timer); timer = setTimeout(() => { if (el && (docId === 'changes' || !el.querySelector('.jd-side :focus'))) render(); else paper(); }, 200); });
   render();
 }
 export function unmount() { clearTimeout(timer); if (off) off(); off = null; el = null; }
 
 const termsOf = root => ({ ...PROPOSAL_DEFAULTS, ...(root.proposal || {}) });
 
-export function selectedDocumentJobs(projects, start) {
-  const groups = selectedJobGroups(projects);
-  if (!groups.length) return null;
-  const { plans } = programSchedule(projects, start);
-  const offset = plans.length ? Math.min(...plans.map(x => x.offset)) : 0;
-  const begin = Math.floor(offset);
-  const rows = [], sched = {};
-  for (const plan of plans) {
-    for (const row of plan.items) {
-      const id = plan.p.id + '|' + row.id, times = plan.sched[row.id];
-      rows.push({ ...row, id, name: (groups.length > 1 ? plan.p.name + ' · ' : '') + row.name });
-      sched[id] = { es: plan.offset - begin + times.es, ef: plan.offset - begin + times.ef };
-    }
-  }
-  const schedule = { rows, sched, days: wholeDays(Math.max(begin,...plans.map(p => p.finish)) - begin) };
-  const root = groups.length === 1 ? groups[0].root : {
-    name: 'Selected projects',
-    proposal: { included: 'The work listed above.', excluded: 'Work outside the scope listed above.' },
-  };
-  return { groups, root, settings: groups[0].settings, origin: workday(start, begin), schedule,
-    ...jobAmounts(groups) };
-}
-
-export function selectedDocumentRooms(selected) {
-  const rooms = new Map();
-  for (const [i, job] of selected.groups.entries()) {
-    for (const r of [...job.rooms, { ...job.other, name: 'Project-wide work', general: true }]) {
-      if (!r.items.length && !r.trim?.length && !r.price?.likely && !r.project?.scopeTakeoff) continue;
-      const key = r.general ? 'general' : r.project.roomId ? 'room:' + r.project.roomId : 'name:' + r.name.trim().toLowerCase();
-      if (!rooms.has(key)) rooms.set(key, { key, name: r.name, parts: selected.groups.map(() => []) });
-      rooms.get(key).parts[i].push(r);
-    }
-  }
-  return [...rooms.values()].sort((a,b) => Number(a.key === 'general') - Number(b.key === 'general'));
-}
 function currentSelection() {
   return selectedDocumentJobs(propertyProjects(), activeProperty()?.programStart || ws.data.settings.programStart || isoToday());
 }
 function docHtml(selection, prop, options) {
-  if (docId === 'proposal') return proposalHtml(selection, prop);
+  if (docId === 'changes') return proposalChangeDocument(proposalChangeContent(prop, selection), options);
+  if (docId === 'proposal') {
+    const proposal = proposalHtml(selection, prop);
+    if (!prop) return proposal;
+    const changeLog = proposalChangeContent(prop, selection);
+    if (!changeLog.baseline || changeLog.snapshot.incomplete) return proposal;
+    const appendix = proposalChangeDocument(changeLog, { print: options?.print, appendix: true });
+    return { html: proposal.html + appendix.html, css: [proposal.css, appendix.css].join('\n') };
+  }
   if (docId === 'summary') return summaryHtml(selection, prop, options);
   const notice = missingProductNotice(selection.groups, ws.data.products || []);
   if (docId === 'shopping') {
@@ -108,21 +87,35 @@ function docHtml(selection, prop, options) {
 }
 
 function selectionList(selected) {
+  if (!selected) return '<li>No projects selected</li>';
   return selected.groups.map(job => {
     const rooms = job.tree.some(p => !p.selected) && job.rooms.length
       ? `<small>${job.rooms.map(r => esc(r.name)).join(', ')}</small>` : '';
     return `<li>${esc(job.root.name || 'Project')}${rooms}</li>`;
   }).join('');
 }
+
+function comparisonSource(property) {
+  const basis = property && resolveProposalBaseline(property);
+  if (!basis) return '<div class="gl">Comparison source</div><p class="jd-f">The first saved proposal will appear here.</p>';
+  const pdf = property.photos?.some(file => file.id === basis.documentId && file.mime === 'application/pdf');
+  const source = safeUrl(basis.sourceUrl);
+  const when = basis.date && /^\d{4}-\d\d-\d\d/.test(basis.date) ? fmtDate(basis.date.slice(0, 10)) : '';
+  return `<div class="gl">${basis.kind === 'sent' ? 'Last proposal sent' : 'Previous saved issue'}</div>
+    <b>${esc(basis.label)}</b>${when ? '<span class="jd-f">' + esc(when) + '</span>' : ''}
+    ${pdf ? '<a class="jd-doc" href="#/documents?file=' + encodeURIComponent(basis.documentId) + '"><b>Open earlier PDF</b></a>' : ''}
+    ${source ? '<a class="jd-doc" href="' + esc(source) + '" target="_blank" rel="noopener noreferrer"><b>Open source record</b></a>' : ''}`;
+}
+
 function render() {
   if (!el) return;
   const selected = currentSelection();
-  if (!selected) {
-    el.innerHTML = '<div class="empty-state"><b>No projects selected</b><p>Choose the projects to include in Estimate or Schedule.</p><a href="#/estimate?program">Open Estimate</a></div>';
+  if (!selected && docId !== 'changes') {
+    el.innerHTML = '<div class="empty-state"><b>No projects selected</b><p>Choose the projects to include in Estimate or Schedule.</p><a href="#/estimate?program">Open Estimate</a><a href="#/documents?job&amp;doc=changes">Open change log</a></div>';
     return;
   }
-  const root = selected.groups.length === 1 ? selected.root : null;
-  const B = ws.data.settings.business || {}, T = termsOf(selected.root);
+  const root = selected?.groups.length === 1 ? selected.root : null;
+  const B = ws.data.settings.business || {}, T = root ? termsOf(root) : PROPOSAL_DEFAULTS;
   const f = (scope, key, label, value, type = 'text') => `<label class="jd-f"><span>${esc(label)}</span>${type === 'textarea' ? `<textarea rows="3" data-${scope}="${key}">${esc(value || '')}</textarea>` : `<input type="${type}" data-${scope}="${key}" value="${esc(value ?? '')}">`}</label>`;
   el.innerHTML = `<div class="jd">
     <nav class="jd-list" aria-label="Project documents">
@@ -132,14 +125,15 @@ function render() {
       <a class="jd-doc" href="#/estimate?program"><b>Open Estimate</b><span>Change project selection</span></a>
     </nav>
     <main class="jd-stage"><div class="jd-bar"><b>${esc(DOCS.find(d => d[0] === docId)[1])}</b><span class="sp"></span><button class="btn primary small" data-print>${icon('print')}PRINT OR SAVE PDF</button></div><div class="jd-paper" id="jd-paper"></div></main>
-    <aside class="jd-side" aria-label="What the documents say">
+    <aside class="jd-side" aria-label="${docId === 'changes' ? 'Comparison source' : 'Document details'}">
+      ${docId === 'changes' ? comparisonSource(activeProperty()) : `
       <div class="gl">Your business</div>${f('biz', 'name', 'Name', B.name)}${f('biz', 'address', 'Address', B.address)}${f('biz', 'phone', 'Phone', B.phone)}${f('biz', 'email', 'Email', B.email, 'email')}${f('biz', 'license', 'License number', B.license)}
       ${root ? `<div class="gl">The proposal</div>${f('prop', 'client', 'Client', T.client)}${f('prop', 'deposit', 'Deposit %', Math.round(T.deposit * 100), 'number')}${f('prop', 'validDays', 'Good for, days', T.validDays, 'number')}
-      ${f('prop', 'included', 'Included', T.included, 'textarea')}${f('prop', 'excluded', 'Not included', T.excluded, 'textarea')}` : ''}
+      ${f('prop', 'included', 'Included', T.included, 'textarea')}${f('prop', 'excluded', 'Not included', T.excluded, 'textarea')}` : ''}`}
     </aside></div>`;
   paper();
   el.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { docId = b.dataset.doc; history.replaceState(null, '', '#/documents?job&doc=' + docId); render(); });
-  el.querySelector('[data-print]').onclick = () => { const chosen = currentSelection(); if (!chosen) return render(); const d = docHtml(chosen, activeProperty(), { print: true }); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
+  el.querySelector('[data-print]').onclick = () => { const chosen = currentSelection(); if (!chosen && docId !== 'changes') return render(); const d = docHtml(chosen, activeProperty(), { print: true }); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
   el.querySelectorAll('[data-biz]').forEach(i => i.onchange = () => { ws.data.settings.business = { ...(ws.data.settings.business || {}), [i.dataset.biz]: i.value.trim() }; touch(); paper(); });
   el.querySelectorAll('[data-prop]').forEach(i => i.onchange = () => {
     const k = i.dataset.prop; let v = i.value;
@@ -154,7 +148,7 @@ function render() {
 function paper() {
   const box = el && el.querySelector('#jd-paper'), selected = currentSelection();
   if (!box) return;
-  if (!selected) { render(); return; }
+  if (!selected && docId !== 'changes') { render(); return; }
   el.querySelector('.jd-selection ul').innerHTML = selectionList(selected);
   try { const d = docHtml(selected, activeProperty()); box.innerHTML = `<style>${(d.css || '').replace(/@page[^{]*\{[^}]*(\{[^}]*\}[^}]*)*\}/g, '')}</style>${d.html}`; }
   catch (e) { console.error(e); box.innerHTML = `<p class="note" role="alert">This document could not be written (${esc(e.message)}).</p>`; }

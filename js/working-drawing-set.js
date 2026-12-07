@@ -8,6 +8,7 @@ import { roomTakeoff } from './room-takeoff.js';
 import { drawingArea, numberViewports, normalizeViewport } from './doc-sets.js';
 import { workingModelSheets } from './working-model-sheets.js';
 import { workingFabricationSheets } from './working-fabrication-sheets.js';
+import { proposalChangeContent } from './proposal-change-document.js';
 
 const money = n => Number(n).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const quantity = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -44,7 +45,7 @@ function wrap(value, w, size) {
 
 // A row grows for its longest cell. A single-line box stays short enough to leave every
 // row's index link independently clickable.
-function row(page, values, edges, y, size = 9.5, target, band) {
+function row(page, values, edges, y, size = 9.5, target, band, alignNumbers = true) {
   const cells = values.map((v, i) => wrap(v, edges[i + 1] - edges[i] - .13, size));
   const max = Math.max(...cells.map(c => c.length));
   const h = (size + (max - 1) * size * 1.3 + 1) / 72;
@@ -55,55 +56,57 @@ function row(page, values, edges, y, size = 9.5, target, band) {
     ] });
   cells.forEach((c, i) => {
     const v = text(page, c.join('\n'), edges[i], y, edges[i + 1] - edges[i] - .11, h, size, target);
-    if (i > 0 && /^(?:[-$\d]|—$)/.test(String(values[i]))) v.textAlign = 'right';
+    if (i > 0 && (alignNumbers === 'columns' || (alignNumbers && /^(?:[+−$\d-]|—$)/.test(String(values[i]))))) v.textAlign = 'right';
   });
   return y + h + .095;
 }
 
-function pageFlow(first, title) {
+function pageFlow(first, title, { left = X, right = RIGHT, top = .76, bottom = BOTTOM, prefix = 'work-sheet-' } = {}) {
   const pages = [];
+  const bodyTop = top + .73;
   let page, y;
   function next() {
     page = sheet(pageNumber(first, pages.length), title);
+    page.id = prefix + page.number;
     pages.push(page);
-    text(page, title, X, .76, RIGHT - X, .48, 20);
-    y = 1.49;
+    text(page, title, left, top, right - left, .48, 20);
+    y = bodyTop;
   }
   next();
   return {
     pages,
     gap(n = .17) { y += n; },
-    reserve(height) { if (y > 1.49 && y + height > BOTTOM) next(); },
+    reserve(height) { if (y > bodyTop && y + height > bottom) next(); },
     line(value, size = 10, gap = .07, target) {
-      const lines = wrap(value, RIGHT - X, size);
+      const lines = wrap(value, right - left, size);
       const advance = size * 1.3 / 72;
       while (lines.length) {
-        if (y + advance > BOTTOM) next();
-        const take = Math.max(1, Math.floor((BOTTOM - y) / advance));
+        if (y + advance > bottom) next();
+        const take = Math.max(1, Math.floor((bottom - y) / advance));
         const slice = lines.splice(0, take);
-        text(page, slice.join('\n'), X, y, RIGHT - X, slice.length * advance, size, target);
+        text(page, slice.join('\n'), left, y, right - left, slice.length * advance, size, target);
         y += slice.length * advance + gap;
       }
     },
-    table(headers, rows, edges, { size = 9.5, links = [], heading = '', continuation = heading } = {}) {
+    table(headers, rows, edges, { size = 9.5, links = [], heading = '', continuation = heading, alignNumbers = true } = {}) {
       const height = (values, font) => {
         const lines = Math.max(...values.map((v, j) => wrap(v, edges[j + 1] - edges[j] - .13, font).length));
         return (font + (lines - 1) * font * 1.3 + 1) / 72 + .095;
       };
-      const headingHeight = value => value ? wrap(value, RIGHT - X, 12).length * 12 * 1.3 / 72 + .07 : 0;
+      const headingHeight = value => value ? wrap(value, right - left, 12).length * 12 * 1.3 / 72 + .07 : 0;
       const headerHeight = height(headers, 8) + .04;
       const start = value => {
         if (value) this.line(value, 12);
-        y = row(page, headers, edges, y, 8, null, 'light') + .04;
+        y = row(page, headers, edges, y, 8, null, 'light', alignNumbers) + .04;
       };
       this.reserve(headingHeight(heading) + headerHeight + (rows.length ? height(rows[0], size) : 0));
       start(heading);
       rows.forEach((values, i) => {
-        if (y + height(values, size) > BOTTOM) {
+        if (y + height(values, size) > bottom) {
           next();
           start(continuation ? continuation + ' (continued)' : '');
         }
-        y = row(page, values, edges, y, size, links[i]);
+        y = row(page, values, edges, y, size, links[i], null, alignNumbers);
       });
     },
   };
@@ -198,7 +201,42 @@ function indexPages(content) {
   return flow.pages;
 }
 
-function coverContents(cover, property, job, warnings, rooms, scope, schedule, otherSheets) {
+function changePages(content, first = 'G-003', layout = {}) {
+  const { left = X, right = RIGHT, top = .76, bottom = BOTTOM } = layout;
+  const flow = pageFlow(first, content.baseline ? 'Proposal change log' : 'Current proposal summary', layout);
+  if (content.prior) flow.line(content.prior, 11);
+  flow.line(content.current, 11);
+  if (content.summary) { flow.gap(.12); flow.line(content.summary, 13); }
+  for (const note of content.notes) flow.line(note, 9.5);
+  for (const group of content.sections) {
+    flow.gap();
+    const edges = [left];
+    for (const width of group.widths) edges.push(edges.at(-1) + (right - left) * width);
+    const size = right - left < 8 ? 8.7 : 9.5;
+    const maxLines = Math.max(1, Math.min(22, Math.floor((bottom - top - 2) * 72 / (size * 1.3))));
+    // Very long owner-authored scope text can span several sheets. Carry its cells
+    // together so an earlier description never drifts beside the next change.
+    const rows = group.rows.flatMap(values => {
+      const lines = values.map((value, i) => wrap(value, edges[i + 1] - edges[i] - .13, size));
+      const count = Math.ceil(Math.max(...lines.map(cell => cell.length)) / maxLines);
+      if (count <= 1) return [values];
+      return Array.from({ length: count }, (_, i) => lines.map((cell, col) =>
+        cell.slice(i * maxLines, (i + 1) * maxLines).join('\n') || (col === 0 ? 'Continued' : '')));
+    });
+    const alignNumbers = group.headers.includes('Why it changed') || group.headers.includes('Record') ? false : 'columns';
+    flow.table(group.headers, rows, edges, { heading: group.title, size, alignNumbers });
+    if (group.note) flow.line(group.note, 9);
+  }
+  flow.pages.forEach((page, i, pages) => {
+    const previous = pages[i - 1], next = pages[i + 1];
+    const linkWidth = Math.min(3, (right - left) / 2);
+    if (previous) text(page, 'Back to ' + previous.number, left, bottom + .1, linkWidth, .15, 8, previous.viewports[0].id);
+    if (next) text(page, 'Continue on ' + next.number, right - linkWidth, bottom + .1, linkWidth, .15, 8, next.viewports[0].id);
+  });
+  return flow.pages;
+}
+
+function coverContents(cover, property, job, warnings, rooms, scope, schedule, otherSheets, changes) {
   text(cover, 'CURRENT SELECTION', X, .72, 6.6, .27, 10);
   const label = job.groups.map(g => g.root.name).join(' + ');
   const labelSize = 17, labelLines = wrap(label, 6.55, labelSize);
@@ -284,7 +322,7 @@ function coverContents(cover, property, job, warnings, rooms, scope, schedule, o
     row(cover, ['On completion', money((total - deposit) / 100)], [7.75, 11.28, RIGHT], 9.22, 9.4);
   }
   return [{ title: 'Complete drawing index', number: 'G-002', target: 'work-sheet-G-002-v1' },
-    ...[scope[0], schedule[0], ...otherSheets.filter((sh, i, all) => !i || sh.number.split('-')[0] !== all[i - 1].number.split('-')[0])]
+    ...[...changes.slice(0, 1), scope[0], schedule[0], ...otherSheets.filter((sh, i, all) => !i || sh.number.split('-')[0] !== all[i - 1].number.split('-')[0])]
       .map(sh => ({ ...sh, target: sh.viewports[0]?.id }))];
 }
 
@@ -315,10 +353,19 @@ function resizeSet(set, directory) {
   }
 }
 
+function changeReferences(content) {
+  const b = content.baseline;
+  return { proposalSnapshot: content.snapshot, comparedTo: b ? { kind:b.kind, label:b.label, date:b.date,
+    documentId:b.documentId, pdfHash:b.pdfHash } : null };
+}
+
+function selectedJob(property, data) {
+  return selectedDocumentJobs(programProjects(property, data), property.programStart || data.settings.programStart || isoToday());
+}
+
 function compose(property, sourceSet, data) {
   const id = workingSetId(property), saved = sourceSet?.id === id ? sourceSet : null;
-  const projects = programProjects(property, data);
-  const job = selectedDocumentJobs(projects, property.programStart || data.settings.programStart || isoToday());
+  const job = selectedJob(property, data);
   const cover = sheet('G-001', 'Current selection and estimate');
   const set = { id, name: 'Current selection drawings', paper: saved?.paper || 'tabloid', orientation: saved?.orientation || 'landscape',
     titleBlock: { client: saved?.titleBlock?.client || job?.root.proposal?.client || '',
@@ -337,9 +384,12 @@ function compose(property, sourceSet, data) {
   set.selectionPriceLabel = money(job.price.likely) + (warnings.length ? ' · priced subtotal' : '');
   set.issueWarnings = warnings.map(w => 'The priced subtotal excludes ' + w + '.');
   const scope = scopePages(job, warnings, property.programBrief), schedule = schedulePages(job);
+  const content = proposalChangeContent(property, job);
+  Object.assign(set, changeReferences(content));
+  const changes = content.baseline ? changePages(content) : [];
   const otherSheets = [...workingModelSheets(property, job), ...workingFabricationSheets(property, job)];
-  const directory = coverContents(cover, property, job, warnings, selectedDocumentRooms(job), scope, schedule, otherSheets);
-  const contents = [cover, ...scope, ...schedule, ...otherSheets];
+  const directory = coverContents(cover, property, job, warnings, selectedDocumentRooms(job), scope, schedule, otherSheets, changes);
+  const contents = [cover, ...changes, ...scope, ...schedule, ...otherSheets];
   let index = [];
   // The index lists its continuation pages as well. Page numbering stays stable as the order grows.
   for (;;) {
@@ -353,14 +403,45 @@ function compose(property, sourceSet, data) {
   return set;
 }
 
-export function workingDrawingSet(property, sourceSet = null, data = ws.data) {
+function inWorkspace(data, build) {
   // The shared estimate engine reads ws.data synchronously. During issue verification it must
   // read the explicitly supplied candidate workspace, including its product catalogue and rates.
   const previous = ws.data;
   try {
     ws.data = data;
-    return compose(property, sourceSet, data);
+    return build();
   } finally {
     ws.data = previous;
   }
+}
+
+export function workingDrawingSet(property, sourceSet = null, data = ws.data) {
+  return inWorkspace(data, () => compose(property, sourceSet, data));
+}
+
+// An authored set keeps its own sheets and drawing geometry. Its client appendix is
+// materialized for the current selection and frozen with the rest of the issue.
+export function withProposalAppendix(property, set, data = ws.data) {
+  return inWorkspace(data, () => {
+    const content = proposalChangeContent(property, selectedJob(property, data));
+    const authored = set.sheets.filter(page => !page.proposalAppendix);
+    if (!content.snapshot && !content.baseline) return authored.length === set.sheets.length ? set :
+      { ...set, ...changeReferences(content), sheets: authored };
+    if (!content.snapshot) content.notes = ['This drawing issue has no selected estimate.'];
+    if (!content.baseline) content.notes = [];
+    const occupied = new Set(authored.map(page => String(page.number || '').trim().toUpperCase().split('.')[0]));
+    const numbers = n => 'G-' + String(n).padStart(3, '0');
+    let n = 3;
+    while (occupied.has(numbers(n))) n++;
+    const first = numbers(n);
+    const ids = new Set(authored.flatMap(page => [page.id, ...page.viewports.map(v => v.id)]));
+    let prefix = 'proposal-' + set.id + '-';
+    while ([...ids].some(id => String(id).startsWith(prefix + first))) prefix += 'a-';
+    const area = drawingArea(set);
+    const pages = changePages(content, first, { prefix, left:area.x + .27, right:area.x + area.w - .27,
+      top:area.y + .25, bottom:area.y + area.h - .34 });
+    for (const page of pages) page.proposalAppendix = true;
+    numberViewports({ sheets: pages });
+    return { ...set, ...changeReferences(content), sheets: [...authored, ...pages] };
+  });
 }

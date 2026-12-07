@@ -13,9 +13,13 @@ registerHooks({ resolve(name, ctx, next) {
 globalThis.indexedDB = { open() { throw Error('No IndexedDB in this test'); } };
 globalThis.location ||= { hash: '' };
 const { ws, emptyWorkspace, propertyTemplate } = await import('../js/store.js');
-const { workingSetId, workingDrawingSet } = await import('../js/working-drawing-set.js');
+const { workingSetId, workingDrawingSet, withProposalAppendix } = await import('../js/working-drawing-set.js');
+const { drawingArea } = await import('../js/doc-sets.js');
 const { useJobRules } = await import('../js/job.js');
 const { sheetSvg } = await import('../js/sheet-compose.js');
+const { selectedDocumentJobs } = await import('../js/document-selection.js');
+const { bindComparisonNotes } = await import('../js/proposal-changes.js');
+const { proposalChangeContent, proposalChangeDocument } = await import('../js/proposal-change-document.js');
 
 function example() {
   const data = emptyWorkspace(), prop = propertyTemplate('Test house');
@@ -36,6 +40,105 @@ function example() {
   return { data, prop, rail, panel, a, b, other };
 }
 const sheetText = s => s.viewports.map(v => v.text || '').join('\n');
+
+test('the recorded issue and checked work feed the same printable and native change log', () => {
+  const { data, prop, rail, b, other, panel } = example();
+  ws.data = data;
+  useJobRules();
+  const selected = () => selectedDocumentJobs(data.projects, data.settings.programStart);
+  assert.match(proposalChangeDocument(proposalChangeContent(prop, selected())).html, /no earlier proposal on record/i);
+  assert.ok(!workingDrawingSet(prop).sheets.some(sh => sh.number === 'G-003'));
+  const old = { version: 1, title: 'Finish proposal', source: 'Earlier estimate, page 1', amounts: {
+    materialsAndSupplies: 84.3, netLabor: 125.06, total: 615.12, hours: 4.2, days: 1 }, projects: [{ id: rail.id, name: 'Original rail' }],
+    notes: ['The earlier room totals were rounded independently.'] };
+  const sent = {kind:'sent',label:'Finish proposal revision 2',date:'2026-04-03',documentId:'sent-file',pdfHash:'pdf-hash',snapshot:old};
+  prop.proposalBaseline = sent;
+  sent.changeNotes = bindComparisonNotes([{subject:'Rail choice',before:'Standard rail',after:'Two parts',
+    reason:'Each rail needs a second installation pass.',coveredProjectIds:[panel.id],source:'Earlier estimate page 1; https://example.test/private/mail'}],
+    workingDrawingSet(prop).proposalSnapshot);
+  const historic = JSON.stringify(sent);
+  let current = workingDrawingSet(prop);
+  const pages = current.sheets.filter(page => /^G-003(?:\.|$)/.test(page.number));
+  const words = pages.map(sheetText).join('\n').replace(/\s+/g, ' ');
+  const html = proposalChangeDocument(proposalChangeContent(prop, selected()), { print: true }).html;
+  for (const expected of ['Finish proposal revision 2', 'Apr 3, 2026', '$58.15', '$673.27',
+    'Each rail needs a second installation pass.', 'Not itemized', 'The earlier room totals were rounded independently.']) {
+    assert.ok(words.includes(expected), expected + ' in native sheet');
+    assert.ok(html.includes(expected), expected + ' in printed change log');
+  }
+  assert.doesNotMatch(words + html, /example.test|sent-file|pdf-hash/);
+  assert.doesNotMatch(words + html, /Added to the selected work/);
+  const target = pages[0].viewports[0].id;
+  for (const sh of current.sheets.filter(s => ['G-001','G-002'].includes(s.number))) {
+    assert.ok(sh.viewports.some(v => v.targetViewportId === target && (v.text.includes('G-003') || v.text.includes('change log'))));
+  }
+  assert.equal(current.comparedTo.documentId, sent.documentId);
+  for (const item of [panel, other, b]) item.selected = false;
+  current = workingDrawingSet(prop);
+  const updated = current.sheets.filter(sh => sh.number.startsWith('G-003')).map(sheetText).join(' ');
+  assert.match(updated, /\$152\.64/);
+  assert.doesNotMatch(updated, /second installation pass/);
+  assert.doesNotMatch(proposalChangeDocument(proposalChangeContent(prop, selected())).html, /second installation pass/);
+  assert.equal(JSON.stringify(sent), historic);
+});
+
+test('a recorded PDF without a breakdown remains the dated source and long changes continue with links', () => {
+  const { data, prop } = example();
+  ws.data = data;
+  const selected = selectedDocumentJobs(data.projects, data.settings.programStart);
+  prop.docSets = [{ id: workingSetId(prop), revisions:[{n:1,date:'2026-05-01',documentId:'previous'}] }];
+  let current = workingDrawingSet(prop);
+  assert.match(sheetText(current.sheets.find(s => s.number === 'G-003')), /Previous saved issue/);
+  assert.match(proposalChangeDocument(proposalChangeContent(prop, selected)).html, /itemized figures are unavailable/);
+  const blank = proposalChangeDocument(proposalChangeContent(prop, null));
+  assert.match(blank.html, /Select the projects or rooms/);
+  const snapshot = structuredClone(current.proposalSnapshot);
+  prop.proposalBaseline = { kind:'sent', label: 'Original <issue>', date: '2026-04-20', documentId:'archive', snapshot,
+    changeNotes:bindComparisonNotes([{subject:'Long scope',before:'Original scope',after:('Long room description. ').repeat(600) + 'Final sentence.',
+      reason:'The work area grew.'}], snapshot) };
+  current = workingDrawingSet(prop);
+  const pages = current.sheets.filter(s => s.number.startsWith('G-003'));
+  assert.ok(pages.length > 1);
+  assert.ok(pages.some(page => sheetText(page).includes('Final sentence.')));
+  pages.forEach((page, i) => {
+    for (const v of page.viewports) assert.ok(v.y + v.h <= 10.5, page.number + ' ' + v.id);
+    if (i + 1 < pages.length) assert.ok(page.viewports.some(v => v.targetViewportId === pages[i + 1].viewports[0].id));
+  });
+  const printable = proposalChangeDocument(proposalChangeContent(prop, selected), {print:true});
+  assert.match(printable.html, /Original &lt;issue&gt;/);
+  assert.doesNotMatch(printable.html, /Original <issue>/);
+});
+
+test('the authored appendix respects existing sheet numbers, viewport IDs and portrait geometry', () => {
+  const { prop, data } = example();
+  ws.data = data;
+  const set = { id:'authored',paper:'letter',orientation:'portrait',sheets:[{id:'first',number:'G-003.2',title:'User details',
+    viewports:[{id:'proposal-authored-G-004-v1',kind:'text',text:'Original notes',x:1,y:2,w:2,h:1}]}] };
+  const json = JSON.stringify(set);
+  let composed = withProposalAppendix(prop, set);
+  assert.equal(composed.sheets[0], set.sheets[0]);
+  assert.equal(composed.sheets[1].number, 'G-004');
+  assert.equal(composed.sheets[1].title, 'Current proposal summary');
+  assert.equal(composed.proposalSnapshot.amounts.total, 673.27);
+  prop.proposalBaseline = {kind:'sent', label:'Issued drawings', date:'2026-04-01', snapshot:composed.proposalSnapshot};
+  composed = withProposalAppendix(prop, composed);
+  const area = drawingArea(set);
+  const ids = new Set();
+  for (const page of composed.sheets) {
+    for (const id of [page.id,...page.viewports.map(v => v.id)]) { assert.ok(!ids.has(id), id); ids.add(id); }
+    if (!page.proposalAppendix) continue;
+    assert.equal(page.title, 'Proposal change log');
+    for (const v of page.viewports) {
+      assert.ok(v.x >= area.x && v.x + v.w <= area.x + area.w + .001, v.id);
+      assert.ok(v.y >= area.y && v.y + v.h <= area.y + area.h + .001, v.id);
+    }
+  }
+  assert.equal(JSON.stringify(set), json);
+  for (const p of data.projects) p.selected = false;
+  assert.match(sheetText(withProposalAppendix(prop, set).sheets[1]), /no selected estimate/);
+  delete prop.proposalBaseline;
+  assert.equal(withProposalAppendix(prop, set), set);
+});
 
 test('the same checked room and option prices reach the native cover, scope pages and schedule', () => {
   const { data, prop, panel, b, other } = example();

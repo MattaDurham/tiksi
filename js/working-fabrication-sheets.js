@@ -248,6 +248,7 @@ function supplied(row, stock) {
 export function workingFabricationSheets(property, job) {
   if (!job?.groups?.length) return [];
   const products = ws.data?.products || [];
+  const listings = [...products.filter(p => p.propertyIds?.includes(property.id)), ...products.filter(p => !p.propertyIds?.length)];
   const {cuts, lookup} = stockPurchases(job.groups,products);
   const rows = shoppingRows(job.groups, group => trimForBook(group.root,p => p.selected));
   const missing = job.groups.flatMap(g=>(g.root.unpricedRequiredProducts || []).map(id => products.find(p=>p.id===id)?.name || id));
@@ -261,7 +262,8 @@ export function workingFabricationSheets(property, job) {
   for (const row of rows) {
     const stocks = row.uses.map(use=>lookup.get(textKey(use.id,use.supply)) || lookup.get(textKey(use.id,row.url))).filter(Boolean);
     const stock = stocks[0]?.stock;
-    const item = stocks[0]?.product || (row.url && products.find(p=>p.priceSourceUrl===row.url || p.url===row.url));
+    const item = stocks[0]?.product || (row.productId && products.find(p => p.id === row.productId))
+      || (row.url && listings.find(p => p.priceSourceUrl === row.url || p.url === row.url));
     const model = item?.model && !row.name.toLowerCase().includes(item.model.toLowerCase()) ? 'Model '+item.model : '';
     const amount = supplied(row,stock);
     const refs = [...new Map(stocks.map(s=>[s.number,s])).values()];

@@ -248,6 +248,112 @@ test('the boards bought are PRODUCTS records with their store pages, and a recor
   assert.equal(JP.feetInches(94.5), '7\'-10 1/2"'); assert.equal(JP.feetInches(144), '12\'-0"');
 });
 
+test('each property prices and opens its own board record, independently of the active property and record order', async () => {
+  const { prop, root } = setup();
+  const JP = await import('../js/job-products.js');
+  const before = J.jobOf(root), { pid, lines } = before.trim.buy[0], line = lines[0];
+  const second = { id: 'prop-other', name: 'Another house' };
+  store.ws.data.properties.push(second);
+  JP.ensureBoardProducts(before.trim, prop);
+  const { item, record } = JP.productForBoard(pid, line.lenIn, line.how, prop);
+  assert.equal(JP.productForKey(item.key, second), null);
+  assert.equal(JP.registerTrimItems([item, item], second), 1);
+  const other = JP.productForKey(item.key, second);
+  assert.notEqual(other.id, record.id);
+  assert.deepEqual(record.propertyIds, [prop.id]);
+  assert.deepEqual(other.propertyIds, [second.id]);
+  other.price += 20;
+  store.ws.data.settings.activePropertyId = second.id;
+  for (let order = 0; order < 2; order++) {
+    store.ws.data.products.reverse();
+    store.touch();
+    assert.equal(JP.productForBoard(pid, line.lenIn, line.how).record, other);
+    assert.equal(JP.productForBoard(pid, line.lenIn, line.how, prop.id).record, record);
+    near(J.jobOf(root).boards, before.boards, 'the job uses its own property while another is open');
+  }
+  record.price += 7;
+  store.touch();
+  near(J.jobOf(root).boards, before.boards + 7 * line.order, 'an edit affects its own job');
+  assert.equal(JP.registerTrimItems([item], second), 0);
+  store.ws.data = store.emptyWorkspace();
+  JP.registerTrimItems([item], {id:'independent-property'});
+  assert.notEqual(JP.productForKey(item.key, 'independent-property').id, record.id, 'separately authored properties can merge by ID');
+});
+
+test('unassigned catalog stock remains available and keeps its own price history when a property registers it', async () => {
+  const { prop } = setup();
+  const JP = await import('../js/job-products.js');
+  const item = JP.storeItems('hd-10000538').find(it => it.how === 'foot');
+  JP.registerTrimItems([item], null);
+  const catalog = JP.productForKey(item.key, null);
+  delete catalog.propertyIds;
+  catalog.price = 3;
+  catalog.priceHistory = [{ price: 3, sourceUrl: item.url }];
+  assert.equal(JP.productForKey(item.key, prop), catalog);
+  assert.equal(JP.boardPrices(prop).stock[item.pid].per_ft, 3);
+  assert.equal(JP.registerTrimItems([item], prop), 1);
+  const local = JP.productForKey(item.key);
+  assert.notEqual(local.id, catalog.id);
+  assert.equal(local.price, catalog.price);
+  assert.deepEqual(local.priceHistory, catalog.priceHistory);
+  local.price = 4;
+  local.priceHistory.push({ price: 4, sourceUrl: item.url });
+  const shared = { ...local, id: 'shared-record', propertyIds: [prop.id, 'shared-property'], price: 5 };
+  store.ws.data.products.unshift(shared);
+  assert.equal(JP.productForKey(item.key, prop), local);
+  assert.equal(JP.boardPrices().stock[item.pid].per_ft, 4);
+  assert.equal(JP.boardPrices('shared-property').stock[item.pid].per_ft, 5);
+  assert.equal(JP.boardPrices('unused-property').stock[item.pid].per_ft, 3);
+  assert.equal(JP.productForKey(item.key, null), catalog);
+  assert.equal(catalog.priceHistory.length, 1);
+});
+
+test('the model card and shopping list use the selected property and exact store unit', async () => {
+  const { prop, root } = setup();
+  const JP = await import('../js/job-products.js');
+  const { catalogItem } = await import('../js/trim-catalog.js');
+  const { shoppingRows } = await import('../js/shopping-document.js');
+  const c = catalogItem('hd-10000538');
+  const units = JP.storeItems(c.id), length = units.find(it => it.lenIn), foot = units.find(it => it.how === 'foot');
+  JP.registerTrimItems(units, prop);
+  const other = { id: 'other', name: 'Another property' };
+  store.ws.data.properties.push(other);
+  JP.registerTrimItems(units, other);
+  const boardRecord = JP.productForKey(length.key, prop), footRecord = JP.productForKey(foot.key, prop);
+  Object.assign(boardRecord, {price:12.34, priceCheckedAt:'2025-01-02', priceSourceUrl:'https://example.com/board'});
+  Object.assign(footRecord, {price:2.75, priceCheckedAt:'2025-02-03', priceSourceUrl:'https://example.com/cut'});
+  Object.assign(JP.productForKey(length.key, other), {price:19.25, imageUrl:'https://example.com/other.jpg'});
+  const card = JP.catalogStock(c, prop);
+  assert.equal(card.price, 12.34);
+  assert.equal(card.record.priceSourceUrl, boardRecord.priceSourceUrl);
+  assert.equal(card.record.imageUrl, '');
+  store.ws.data.settings.activePropertyId = other.id;
+  assert.equal(JP.catalogStock(c).price, 19.25);
+  const job = {root, rooms:[]}, buy = [{pid:c.id, title:c.title, store:c.store,
+    lines:[{how:'foot',lenIn:72,order:1,price:16.5,ext:16.5},{how:'length',lenIn:96,order:1,price:12.34,ext:12.34}]}];
+  const rows = shoppingRows([job], () => ({buy}));
+  const footRow = rows.find(r => r.productId === footRecord.id), boardRow = rows.find(r => r.productId === boardRecord.id);
+  assert.deepEqual([footRow.url, footRow.date, footRow.price], [footRecord.priceSourceUrl, footRecord.priceCheckedAt, 16.5]);
+  assert.deepEqual([boardRow.url, boardRow.date, boardRow.price], [boardRecord.priceSourceUrl, boardRecord.priceCheckedAt, 12.34]);
+});
+
+test('legacy stock linked through the work stays with the property that uses it', async () => {
+  const { prop, root } = setup();
+  const JP = await import('../js/job-products.js');
+  const item = JP.storeItems('hd-10000538').find(it => it.how === 'foot');
+  const legacy = {id:'legacy-record', trimStock:item.key, itemIds:[root.items[0].id], price:3.14};
+  store.ws.data.products.push(legacy);
+  assert.equal(JP.productForKey(item.key, prop), legacy);
+  assert.equal(JP.productForKey(item.key, null), null);
+  assert.equal(JP.registerTrimItems([item], prop), 0);
+  const other = {id:'other'};
+  store.ws.data.properties.push(other);
+  assert.equal(JP.productForKey(item.key, other), null);
+  JP.registerTrimItems([item], other);
+  assert.equal(JP.productForKey(item.key, other).price, item.price);
+  assert.equal(JP.productForKey(item.key, prop).price, 3.14);
+});
+
 test('fitting a room to days rewrites its times once, in the open; nothing is pinned', () => {
   const { root } = setup();
   const j0 = J.jobOf(root), room = j0.rooms[0], d0 = room.days;

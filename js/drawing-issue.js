@@ -7,14 +7,93 @@ import { photoBytes } from './photos-store.js';
 import { sha256 } from './sha256.js';
 import { syncProgramTags } from './program-tags.js';
 import { sheetSvg } from './sheet-compose.js';
-import { workingDrawingSet, workingSetId } from './working-drawing-set.js';
+import { workingDrawingSet, workingSetId, withProposalAppendix } from './working-drawing-set.js';
+import { sameJson } from './workspace-merge.js';
+
+// JSON objects can be re-ordered by a project-file writer. Arrays retain their printed order.
+export function proposalSnapshotHash(snapshot) {
+  const json = JSON.stringify(snapshot, (_, value) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]));
+    }
+    return value;
+  });
+  return sha256(new TextEncoder().encode(json).buffer);
+}
+
+// This action records an owner's confirmation against a particular saved file. It runs
+// through the same optimistic save and final on-disk confirmation as a new drawing issue.
+export async function recordSentProposal(property, documentId, date) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date) throw new Error('Enter the date the proposal was sent.');
+  const source = p => ({
+    pdf: p?.photos?.find(d => d.id === documentId && d.mime === 'application/pdf'),
+    revision: p?.docSets?.flatMap(s => s.revisions).find(r => r.documentId === documentId),
+    current: p?.proposalBaseline, history: p?.proposalSentHistory,
+  });
+  const identity = ({ pdf, revision, current, history }) => ({
+    file: pdf && { id: pdf.id, name: pdf.name, documentLabel: pdf.documentLabel, mime: pdf.mime, file: pdf.file, original: pdf.original },
+    revision, current, history,
+  });
+  const info = source(property), before = structuredClone(identity(info));
+  if (!info.pdf) throw new Error('Open a saved proposal PDF.');
+  const bytes = await photoBytes(documentId);
+  if (!bytes) throw new Error('The saved PDF could not be read.');
+  const pdfHash = await sha256(bytes);
+  const { revision, current } = info;
+  const history = Array.isArray(info.history) ? info.history : [];
+  const known = [current, ...history].filter(r => r?.documentId === documentId);
+  if ((revision?.pdfHash && revision.pdfHash !== pdfHash) || known.some(r => r.pdfHash && r.pdfHash !== pdfHash)) {
+    throw new Error('The PDF differs from the recorded issue. Open the original proposal.');
+  }
+  if (revision?.proposalSnapshotHash && (!revision.proposalSnapshot ||
+      await proposalSnapshotHash(revision.proposalSnapshot) !== revision.proposalSnapshotHash)) {
+    throw new Error('The saved estimate differs from its issued revision.');
+  }
+  const previous = known.find(r => r.pdfHash === pdfHash);
+  const record = { ...previous, kind: 'sent', label: previous?.label || info.pdf.documentLabel || info.pdf.name, date, documentId, pdfHash };
+  // Retain any imported historical breakdown and its original source when switching documents.
+  const records = history.filter(r => r && !(r.documentId === documentId && r.pdfHash === pdfHash));
+  if (current?.kind === 'sent' && current.documentId !== documentId) {
+    const index = records.findIndex(r => r.documentId === current.documentId && r.pdfHash === current.pdfHash);
+    if (index < 0) records.push(current); else records[index] = current;
+  }
+  records.push(record);
+  // An older delivery can be entered later. For same-day deliveries the explicit
+  // "last sent" action establishes their order, with the most recently confirmed last.
+  const latest = records.reduce((best, entry) => entry.kind === 'sent' && entry.date >= best.date ? entry : best, record);
+  const prior = records.filter(entry => entry !== latest);
+  const find = data => data.properties.find(p => p.id === property.id);
+  return {
+    verify(data) {
+      if (!sameJson(before, identity(source(find(data))))) throw new Error('The proposal record changed. Reopen the saved PDF and check it again.');
+    },
+    attach(data) {
+      const target = find(data);
+      if (!target) throw new Error('The property is no longer available.');
+      const saved = target.proposalBaseline, oldHistory = target.proposalSentHistory;
+      target.proposalBaseline = structuredClone(latest);
+      if (oldHistory || prior.length) target.proposalSentHistory = structuredClone(prior);
+      return () => {
+        if (saved) target.proposalBaseline = saved; else delete target.proposalBaseline;
+        if (oldHistory) target.proposalSentHistory = oldHistory; else delete target.proposalSentHistory;
+      };
+    },
+    present(data) {
+      const target = find(data);
+      return sameJson(target?.proposalBaseline, latest) && sameJson(target?.proposalSentHistory || [], prior);
+    },
+  };
+}
 
 export function drawingInputs(data, propertyId, setId) {
   const slice = projectSlice(propertyId, data);
   const current = slice?.properties[0];
   if (!current) return null;
   const saved = current.docSets?.find(s => s.id === setId);
-  const set = setId === workingSetId(current) ? workingDrawingSet(current, saved, data) : saved;
+  let set = saved;
+  if (setId === workingSetId(current)) set = workingDrawingSet(current, saved, data);
+  else if (saved?.includeProposalAppendix) set = withProposalAppendix(current, saved, data);
   if (!set) return null;
   const keys = ['id', 'name', 'address', 'wallHeight', 'walls', 'openings', 'openingMarks', 'rooms', 'fixtures', 'trims',
     'tagOf', 'tags', 'tagDefaults', 'tagUntaggedVisible', 'programTags', 'hidden', 'phaseOf', 'phaseShown'];

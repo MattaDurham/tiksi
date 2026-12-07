@@ -107,7 +107,7 @@ try {
   await page.evaluate(async () => {
     const s = await import('/js/store.js'), { newSet } = await import('/js/doc-sets.js');
     const prop = s.activeProperty();
-    prop.docSets.push(newSet('Saved layout from previous review'));
+    prop.docSets.push(newSet('Saved layout from previous review', {includeProposalAppendix:false}));
     const project = (id, name, selected, price) => ({ id, name, propertyId: prop.id, selected, category: 'interior',
       status: 'scoped', startDate: '', notes: '', items: [{ id: id + '-item', name: 'Install ' + name,
         qty: 1, unit: 'ls', low: price, likely: price, high: price, durationDays: 1, elementIds: [], deps: [], status: 'todo' }] });
@@ -133,21 +133,67 @@ try {
       const saved = p.docSets.find(x => x.id === 'working-' + p.id);
       const rev = saved.revisions[0];
       return { note: rev.note, hash: await sha256(await photoBytes(rev.documentId)), recorded: rev.pdfHash,
+        documentId: rev.documentId, amount: rev.proposalSnapshot?.amounts.total, snapshotHash: rev.proposalSnapshotHash,
         revision: rev.n, storedSheets: saved.sheets.length };
     });
   }
   const saved = await savedIssue();
   assert.match(saved.note, /Cap A.*\$127\.25/); assert.equal(saved.hash, saved.recorded);
+  assert.equal(saved.amount, 127.25); assert.match(saved.snapshotHash, /^[a-f0-9]{64}$/);
   assert.equal(saved.revision, 1); assert.equal(saved.storedSheets, 0);
+  assert.match(await page.locator('[data-inspector]').textContent(), /Previous saved issue/);
+  await page.goto(origin + '/#/documents?file=' + encodeURIComponent(saved.documentId));
+  await page.locator('[data-sent-date]').fill('2026-02-19');
+  await page.locator('[data-mark-sent]').click();
+  await page.waitForFunction(() => document.querySelector('[data-inspector]')?.textContent.includes('Last proposal sent · 2026-02-19'));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('[data-inspector]')?.textContent.includes('Last proposal sent · 2026-02-19'));
+  await page.goto(origin + '/#/documents');
   await page.locator('[data-toolbar] a[href*="estimate"]').click();
   await page.locator('[data-sel="option-a"]').first().uncheck();
   await page.locator('[data-sel="option-b"]').first().check();
   await page.goto(origin + '/#/documents');
   await page.waitForFunction(() => document.querySelector('.dc-paper svg')?.textContent.includes('$249.50'));
   assert.match(await page.locator('[data-inspector]').textContent(), /Cap B/);
+  await page.locator('[data-save]').click();
+  await page.waitForFunction(() => /^(Saved |The PDF could not)/.test(document.querySelector('[data-status]')?.textContent || ''), null, {timeout:90000});
+  assert.match(await page.locator('[data-status]').textContent(), /^Saved /);
+  const basis = await page.evaluate(async () => {
+    const p = (await import('/js/store.js')).activeProperty();
+    const { resolveProposalBaseline } = await import('/js/proposal-changes.js');
+    const saved = p.docSets.find(s => s.id === 'working-' + p.id).revisions.at(-1);
+    return { basis:resolveProposalBaseline(p), comparedTo:saved.comparedTo, amount:saved.proposalSnapshot.amounts.total, n:saved.n, documentId:saved.documentId };
+  });
+  assert.equal(basis.n, 2); assert.equal(basis.amount, 249.5);
+  assert.equal(basis.basis.documentId, saved.documentId); assert.equal(basis.basis.snapshot.amounts.total, 127.25);
+  assert.deepEqual(basis.comparedTo, {kind:'sent', date:'2026-02-19', label:basis.basis.label,
+    documentId:saved.documentId, pdfHash:saved.hash}, 'preparing a different proposal keeps the sent baseline');
+  await page.goto(origin + '/#/documents?file=' + encodeURIComponent(basis.documentId));
+  await page.locator('[data-sent-date]').fill('2026-02-12');
+  await page.locator('[data-mark-sent]').click();
+  await page.waitForFunction(() => document.querySelector('[data-inspector]')?.textContent.includes('Sent to client · 2026-02-12'));
+  await page.goto(origin + '/#/documents');
   await picker.click();
   await page.locator('[data-set]').filter({ hasText: 'Saved layout from previous review' }).click();
   assert.match(await page.locator('[data-toolbar]').textContent(), /OPEN CURRENT DRAWINGS/);
+  assert.doesNotMatch(await page.locator('[data-sheets]').innerText(), /Proposal change log/);
+  await page.locator('[data-new-set]').click();
+  await page.locator('[data-sheet]').filter({hasText:'Proposal change log'}).first().click();
+  assert.match(await page.locator('[data-inspector]').textContent(), /PROPOSAL APPENDIX/);
+  assert.equal(await page.locator('[data-add],[data-del-sheet]').count(), 0);
+  await page.locator('[data-save]').click();
+  await page.waitForFunction(() => /^(Saved |The PDF could not)/.test(document.querySelector('[data-status]')?.textContent || ''), null, {timeout:90000});
+  assert.match(await page.locator('[data-status]').textContent(), /^Saved /);
+  const appended = await page.evaluate(async () => {
+    const p = (await import('/js/store.js')).activeProperty();
+    const set = p.docSets.find(s => s.includeProposalAppendix), rev = set.revisions.at(-1);
+    return {storedPages:set.sheets.length, issuedPages:rev.sheets.map(sh => sh.number), authority:rev.proposalSnapshotAuthority,
+      total:rev.proposalSnapshot.amounts.total, comparedTo:rev.comparedTo.documentId, lastSent:p.proposalBaseline.documentId};
+  });
+  assert.equal(appended.storedPages, 1); assert(appended.issuedPages.includes('G-003'));
+  assert.equal(appended.authority, 'issued-proposal-appendix'); assert.equal(appended.total, 249.5);
+  assert.equal(appended.comparedTo, saved.documentId); assert.equal(appended.lastSent, saved.documentId);
+  await page.locator('[data-sheet]').first().click();
   await page.locator('[data-current-drawings]').click();
   assert.match(await cover.textContent(), /\$249\.50/);
   await page.reload();
@@ -170,7 +216,22 @@ try {
   assert.equal(new URL(page.url()).hash, '#/estimate?program');
   await page.goto(origin + '/#/documents');
   await cover.waitFor();
+  await page.evaluate(async ({documentId, hash}) => {
+    const s = await import('/js/store.js'), { photoBytes } = await import('/js/photos-store.js');
+    const delivered = s.propertyTemplate('Synthetic delivered proposal');
+    const pdf = {...s.activeProperty().photos.find(p => p.id === documentId), id:'ph-delivered'};
+    await s.putFile(pdf.id, await photoBytes(documentId), {kind:'photo', mime:pdf.mime, name:pdf.name, original:true});
+    delivered.photos.push(pdf);
+    delivered.clientIssue = { documentId:pdf.id, pdfHash:hash, date:'2026-02-19', workingPropertyId:s.activeProperty().id };
+    s.ws.data.properties.push(delivered); s.ws.data.settings.activePropertyId = delivered.id;
+    s.touch(); await (await import('/js/disk-workspace.js')).diskWorkspace.sync();
+  }, saved);
+  await page.reload();
+  await page.locator('.dc-pdf-paper img').waitFor();
+  assert.match(await page.locator('[data-inspector]').textContent(), /Original proposal sent to the client · 2026-02-19/);
+  assert.match(await picker.innerText(), /Cap A/);
+  assert.equal(await page.locator('[data-mark-sent]').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('Project files and recovery passed. Current drawings follow checked estimates, survive reload, and keep saved PDFs intact.');
+  console.log('Project files and recovery passed. Working issues preserve estimate snapshots, compare to the confirmed sent PDF, and reopen the original in the restored project.');
 } catch (error) { console.error(log); throw error; }
 finally { await browser?.close(); server.kill('SIGTERM'); await rm(state, { recursive: true, force: true }); }

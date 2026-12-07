@@ -1,6 +1,7 @@
 import { escapeHtml as esc } from './store.js';
 import { ftin } from './trim-estimate.js';
 import { safeUrl } from './material-identity.js';
+import { productForBoard } from './job-products.js';
 
 const money = n => Number(n).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 export function shoppingRows(groups, selectedTrim) {
@@ -20,15 +21,17 @@ export function shoppingRows(groups, selectedTrim) {
   for (const job of groups) {
     const measuredStock = new Set(job.rooms.flatMap(room => (room.project?.scopeTakeoff?.stock || []).map(s => s.supplyId)));
     for (const row of job.supplyOrder?.rows || []) {
-      add(job, { id: row.id, name: row.product || row.id, package: row.package || 'each', buy: row.packages,
+      add(job, { id: row.id, productId: row.productId, name: row.product || row.id, package: row.package || 'each', buy: row.packages,
         supplyKey: row.supplyKey, price: row.price, extension: row.ext, store: row.store,
         url: row.priceSourceUrl || row.url, availability: row.pickupObservation || row.basis, date: row.priceCheckedAt || row.seen }, measuredStock.has(row.id));
     }
     for (const row of selectedTrim(job)?.buy || []) {
       for (const line of row.lines) {
-        add(job, { id: row.pid, name: row.title || row.short || row.pid, package: line.how === 'kit' ? 'kit' : ftin({ inches: line.lenIn }) + ' board',
-          buy: line.order, price: line.price, extension: line.ext, lengthIn:line.lenIn, store: row.store, url: row.url,
-          date: row.seen }, true);
+        const { record, item } = productForBoard(row.pid, line.lenIn, line.how, job.root.propertyId);
+        add(job, { id: row.pid, productId: record?.id, name: row.title || row.short || row.pid, package: line.how === 'kit' ? 'kit' : ftin({ inches: line.lenIn }) + ' board',
+          buy: line.order, price: line.price, extension: line.ext, lengthIn:line.lenIn, store: row.store,
+          url: record?.priceSourceUrl || record?.url || item?.url || row.url,
+          date: record?.priceCheckedAt || item?.seen || row.seen }, true);
       }
     }
   }

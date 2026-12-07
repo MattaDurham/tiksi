@@ -8,7 +8,9 @@
 // HTML builders and a binder; the viewer passes a context of callbacks (viewer3d.js).
 
 import { productPhoto } from './product-reference.js';
-import { activeProperty, ws, escapeHtml, fmtLen, parseLen, fmtMoney } from './store.js';
+import { safeUrl } from './material-identity.js';
+import { activeProperty, escapeHtml, fmtLen, parseLen, fmtMoney } from './store.js';
+import { catalogStock, productForKey, storeItems } from './job-products.js';
 import { materialSelectHtml } from './materials.js';
 import { TRIM_STYLES, trimStyle, trimProduct, trimLabel, isField, catalogInOrder } from './trims.js';
 import { CROWN_PRESETS, WAINSCOT_PRESETS, FRAME_PRESETS } from './trim-presets.js';
@@ -48,16 +50,18 @@ export function sizeLabel(p) {
 
 export function productCardHtml(p, opts = {}) {
   if (!p) return '<div class="empty">No catalog entry.</div>';
-  const record = (ws.data?.products || []).find(r => r.trimStock?.startsWith(p.id + '@') && r.imageUrl);
-  const price = p.price ? `${fmtMoney(p.price)}${p.priceUnit ? ' / ' + escapeHtml(p.priceUnit) : ''}` : '';
+  const { record, price: unitPrice } = catalogStock(p);
+  const photo = record?.imageUrl ? record : storeItems(p.id).map(it => productForKey(it.key)).find(r => r?.imageUrl);
+  const url = safeUrl(record?.priceSourceUrl || record?.url) || p.url;
+  const price = unitPrice ? `${fmtMoney(unitPrice)}${p.priceUnit ? ' / ' + escapeHtml(p.priceUnit) : ''}` : '';
   return `<div class="tp-product">
     ${trimCutaway(p)}
     <div class="tp-product-text">
-      ${productPhoto(record || p)}
+      ${productPhoto(photo || p)}
       <b>${escapeHtml(p.brand)} ${escapeHtml(p.model || '')}</b>
       <span>${escapeHtml(p.title)}</span>
       <span class="tp-meta">${escapeHtml(sizeLabel(p))} &middot; ${escapeHtml(p.material || '')}${price ? ' &middot; ' + price : ''}</span>
-      <span class="tp-meta">${escapeHtml(p.store || '')}${p.sku ? ' item ' + escapeHtml(p.sku) : ''}${p.url ? ` &middot; <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">product page</a>` : ''}</span>
+      <span class="tp-meta">${escapeHtml(p.store || '')}${p.sku ? ' item ' + escapeHtml(p.sku) : ''}${url ? ` &middot; <a href="${escapeHtml(url)}" target="_blank" rel="noopener">product page</a>` : ''}${record?.priceCheckedAt ? ' &middot; price checked ' + escapeHtml(String(record.priceCheckedAt).slice(0, 10)) : ''}</span>
       ${p.specUrl ? `<span class="tp-meta"><a href="${escapeHtml(p.specUrl)}" target="_blank" rel="noopener">Manufacturer specification</a></span>` : ''}
       ${p.panelUrl ? `<span class="tp-meta"><a href="${escapeHtml(p.panelUrl)}" target="_blank" rel="noopener">Panel sheet</a> &middot; ${escapeHtml(fmtLen(p.panelThickness))} thick</span>` : ''}
       ${opts.evidence && p.evidence ? `<span class="tp-meta tp-evidence">${escapeHtml(p.evidence)}</span>` : ''}
@@ -67,9 +71,10 @@ export function productCardHtml(p, opts = {}) {
 
 // One catalog entry as a row: its section drawn to size, its name, maker, size, store and price.
 function entryInner(p) {
+  const { price } = catalogStock(p);
   return `${trimCutaway(p)}
       <span class="tp-cat-text"><b>${escapeHtml(p.short || p.title)}</b><span>${escapeHtml(p.brand)} ${escapeHtml(p.model || '')} &middot; ${escapeHtml(sizeLabel(p))}</span>
-      <span>${escapeHtml(p.store || '')}${p.price ? ' &middot; ' + fmtMoney(p.price) + (p.priceUnit ? '/' + escapeHtml(p.priceUnit) : '') : ''}</span></span>`;
+      <span>${escapeHtml(p.store || '')}${price ? ' &middot; ' + fmtMoney(price) + (p.priceUnit ? '/' + escapeHtml(p.priceUnit) : '') : ''}</span></span>`;
 }
 
 const same = (list, f) => { const v = list.map(f); return v.every(x => x === v[0]) ? v[0] : undefined; };
