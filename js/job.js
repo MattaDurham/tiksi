@@ -21,6 +21,7 @@ import {
 import { trimDesign } from './trim-design.js';
 import { trimPieces, estimateTrim } from './trim-estimate.js';
 import { cpm } from './program.js';
+import { distributePurchase } from './task-purchases.js';
 import { allocateSupply } from './supply-order.js';
 import { ESTIMATE_DATA } from './estimate-data.js';
 import { boardPrices } from './job-products.js';
@@ -284,10 +285,42 @@ function scopeCosts(items, s) {
   }
   return scope;
 }
+// Only an explicit relationship inside this room groups an item under another task.
+// Dangling, self-referential and cyclic links leave the original items individually usable.
+export function scopeCostGroups(items, job) {
+  const byId = new Map(items.map(it => [it.id, it]));
+  const groups = new Map();
+  for (const item of items) {
+    const visited = new Set([item.id]);
+    let owner = item;
+    while (owner.costParentItemId && byId.has(owner.costParentItemId)) {
+      const next = byId.get(owner.costParentItemId);
+      if (visited.has(next.id)) { owner = item; break; }
+      visited.add(next.id);
+      owner = next;
+    }
+    if (!groups.has(owner)) groups.set(owner, []);
+    if (item !== owner) groups.get(owner).push(item);
+  }
+  return items.filter(it => groups.has(it)).map(item => {
+    const children = groups.get(item), members = [item, ...children];
+    const purchases = members.flatMap(it => job.itemPurchases?.[it.id] || []);
+    const scope = scopeCosts(members, job.settings);
+    const materials = scope.materials + purchases.reduce((sum, p) => sum + (p.costType === 'material' ? p.amount : 0), 0);
+    const supplies = purchases.reduce((sum, p) => sum + (p.costType === 'supply' ? p.amount : 0), 0);
+    const labor = scope.labor.likely, lumpSum = scope.itemCost.likely;
+    const charges = priced(one3(materials + supplies + labor + lumpSum), materials + supplies, job.settings, scope.labor);
+    return { item, children, purchases, materials, supplies, hours: scope.hours.likely, labor,
+      netLabor: labor - charges.discount.likely, lumpSum, markup: charges.markup.likely,
+      contingency: charges.contingency.likely, tax: charges.tax, total: charges.price.likely };
+  });
+}
 const sumOf = (parts, k) => parts.reduce((t, x) => add3(t, x[k]), zero3());
 export function jobAmounts(parts) {
   return {
     materials: parts.reduce((n, r) => n + r.materials, 0),
+    purchasedMaterials: parts.reduce((n, r) => n + (r.purchasedMaterials || 0), 0),
+    consumables: parts.reduce((n, r) => n + (r.consumables || 0), 0),
     hours: sumOf(parts, 'hours'), labor: sumOf(parts, 'labor'), itemCost: sumOf(parts, 'itemCost'),
     cost: sumOf(parts, 'cost'), contingency: sumOf(parts, 'contingency'), markup: sumOf(parts, 'markup'),
     discount: sumOf(parts, 'discount'), price: sumOf(parts, 'price'),
@@ -370,7 +403,12 @@ export function jobOf(p, scenario) {
     }
   }
   const partitions = [tree.filter(p => p.selected), tree.filter(p => !p.selected)].filter(group => group.length);
-  const supplyCosts = new Map();
+  const itemPurchases = Object.create(null);
+  const accounts = new Map();
+  const account = key => {
+    if (!accounts.has(key)) accounts.set(key, { purchasedMaterials: 0, consumables: 0, unassignedPurchases: [] });
+    return accounts.get(key);
+  };
   let order;
   for (const group of partitions) {
     const draw = group.length === tree.length ? okTrim : trimOf(root, x => group.includes(x), scenario);
@@ -380,14 +418,13 @@ export function jobOf(p, scenario) {
     if (group.includes(root)) parts.push({ key: root.id, items: otherItems, trim: [] });
     for (const row of groupOrder.rows) {
       const drawnNeed = draw?.supplies?.find(s => s.id === row.id)?.need || 0;
-      const weights = parts.map(r => {
-        const feet = r.trim.reduce((n, t) => n + t.trimLf, 0);
-        return drawnNeed * feet / (draw?.house?.trim_lf || 1) + r.items.reduce((n, it) =>
-          n + (it.supplyUse?.[row.id] || 0) * (it.qty ?? 1), 0);
-      });
-      const total = weights.reduce((n, w) => n + w, 0);
-      if (total) parts.forEach((r, i) => supplyCosts.set(r.key, (supplyCosts.get(r.key) || 0) + row.ext * weights[i] / total));
-      else supplyCosts.set(root.id, (supplyCosts.get(root.id) || 0) + row.ext);
+      for (const { key, itemId, purchase } of distributePurchase(row, parts, drawnNeed, draw?.house?.trim_lf, root.id)) {
+        const roomAccount = account(key);
+        if (purchase.costType === 'material') roomAccount.purchasedMaterials += purchase.amount;
+        else roomAccount.consumables += purchase.amount;
+        if (itemId) (itemPurchases[itemId] ||= []).push(purchase);
+        else roomAccount.unassignedPurchases.push(purchase);
+      }
     }
   }
   const taskById = okTrim && okTrim.labor && okTrim.labor.taskById;
@@ -396,7 +433,8 @@ export function jobOf(p, scenario) {
     // of each moulding on the room that buys the most of it (the engine's per-room order share).
     const names = new Set(room.trim.map(r => r.name));
     room.boards = okTrim ? Object.values(okTrim.alloc || {}).filter(a => names.has(a.room)).reduce((n, a) => n + a.qty * a.price, 0) : 0;
-    room.supplies = supplyCosts.get(room.key) || 0;
+    Object.assign(room, account(room.key));
+    room.supplies = room.purchasedMaterials + room.consumables;
     const scope = scopeCosts(room.items, s);
     room.materials = room.boards + room.supplies + scope.materials;
     room.scopeMaterials = scope.materials;
@@ -411,13 +449,14 @@ export function jobOf(p, scenario) {
     Object.assign(room, priced(add3(add3(one3(room.materials), room.labor), room.itemCost), room.materials, s, room.labor));
   }
   const other = { items: otherItems, ...scopeCosts(otherItems, s) };
-  other.supplies = supplyCosts.get(root.id) || 0;
+  Object.assign(other, account(root.id));
+  other.supplies = other.purchasedMaterials + other.consumables;
   other.materials += other.supplies;
   Object.assign(other, priced(add3(one3(other.materials), add3(other.labor, other.itemCost)), other.materials, s, other.labor));
   const job = {
-    root, settings: s, trim, tree, rooms, other, covered,
+    root, settings: s, trim, tree, rooms, other, covered, itemPurchases,
     boards: rooms.reduce((n, r) => n + r.boards, 0),
-    supplies: [...supplyCosts.values()].reduce((n, v) => n + v, 0), supplyOrder: { ...order, total: order.rows.reduce((n, row) => n + row.ext, 0), partial: partitions.length > 1 },
+    supplies: rooms.reduce((n, room) => n + room.supplies, other.supplies), supplyOrder: { ...order, total: order.rows.reduce((n, row) => n + row.ext, 0), partial: partitions.length > 1 },
     ...jobAmounts([...rooms, other]),
   };
   job.schedule = jobSchedule(job);
