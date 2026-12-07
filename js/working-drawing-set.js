@@ -356,7 +356,7 @@ function resizeSet(set, directory) {
 function changeReferences(content) {
   const b = content.baseline;
   return { proposalSnapshot: content.snapshot, comparedTo: b ? { kind:b.kind, label:b.label, date:b.date,
-    documentId:b.documentId, pdfHash:b.pdfHash } : null };
+    documentId:b.documentId, pdfHash:b.pdfHash, ...(content.retainedScope ? {retainedScope:content.retainedScope} : {}) } : null };
 }
 
 function selectedJob(property, data) {

@@ -279,6 +279,25 @@ export function compareProposals(before, after, notes = []) {
     changed:financial.some(r => r.change != null && r.change !== 0) || !!(scope.length || roomChanges.length || productChanges.length || taskChanges.length) || !!before.incomplete !== !!after.incomplete};
 }
 
+// An approved omission uses the earlier issue's quantities and prices. The original
+// snapshot remains the delivery record and applies again if that work is selected.
+export function retainedProposalScope(baseline, current) {
+  const rule = baseline?.comparisonScope, sent = baseline?.snapshot, kept = rule?.snapshot;
+  if (baseline?.kind !== 'sent' || !baseline.pdfHash || rule?.sourcePdfHash !== baseline.pdfHash ||
+      kept?.version !== 1 || !Array.isArray(kept.projects) || !Array.isArray(sent?.projects) ||
+      !Array.isArray(rule.excludedProjectIds) || !rule.excludedProjectIds.length) return null;
+  const ids = new Set(rule.excludedProjectIds), retainedIds = new Set(kept.projects.map(p => p.id));
+  if (current.projects.some(p => ids.has(p.id))) return null;
+  const removed = sent.projects.filter(p => ids.has(p.id));
+  if (removed.length !== ids.size || retainedIds.size !== kept.projects.length || retainedIds.size + ids.size !== sent.projects.length ||
+      sent.projects.some(p => retainedIds.has(p.id) === ids.has(p.id)) ||
+      !removed.every(p => Number.isFinite(p.amounts?.total))) return null;
+  const sentTotal = money(sent.amounts?.total), credit = money(removed.reduce((sum,p) => sum + money(p.amounts.total),0));
+  const earlier = difference(credit,sentTotal);
+  if (earlier == null || !Number.isFinite(kept.amounts?.total) || money(kept.amounts.total) !== earlier) return null;
+  return {snapshot:kept, sentTotal, credit, earlier, excludedProjectIds:[...ids], names:removed.map(p => p.name)};
+}
+
 // Only a stored "sent" record can establish the last proposal the client received.
 // A prepared revision may still be useful as a comparison until a sent basis exists.
 export function resolveProposalBaseline(property) {
@@ -299,5 +318,6 @@ export function resolveProposalBaseline(property) {
   return {kind:sent ? 'sent' : 'saved', label:sent ? (sent.label || 'Last sent proposal') : 'Saved drawing revision ' + prior.n,
     date:sent?.date || prior?.date || '', documentId:sent?.documentId || prior?.documentId || '',
     pdfHash:sent?.pdfHash || prior?.pdfHash || '', sourceUrl:sent?.sourceUrl || '',
-    snapshot:snapshot?.version === 1 ? snapshot : null, changeNotes:Array.isArray(sent?.changeNotes) ? sent.changeNotes : []};
+    snapshot:snapshot?.version === 1 ? snapshot : null, changeNotes:Array.isArray(sent?.changeNotes) ? sent.changeNotes : [],
+    ...(sent?.comparisonScope ? {comparisonScope:sent.comparisonScope} : {})};
 }
