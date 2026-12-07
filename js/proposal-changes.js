@@ -181,6 +181,12 @@ function purchaseUnit(unit) {
   return word(unit).trim().toLowerCase().replace(/^(\d+)'\s*-\s*0"\s+board$/, '$1 ft board');
 }
 
+function orderPrices(product) {
+  const prices = new Map();
+  for (const offer of product.offers || []) prices.set(offer.price,(prices.get(offer.price) || 0) + offer.quantity);
+  return [...prices].sort(([a],[b]) => a-b);
+}
+
 function purchaseKeys(before, after) {
   const physical = p => p.productId ? JSON.stringify([p.productId,purchaseUnit(p.unit)]) : p.id;
   const duplicates = new Set();
@@ -221,10 +227,8 @@ function scopeBasis(snap, legacy = false) {
   let purchases = sorted(snap.products);
   if (!legacy) {
     purchases = purchases.map(p => {
-      const prices = new Map();
-      for (const offer of p.offers || []) prices.set(offer.price,(prices.get(offer.price) || 0) + offer.quantity);
       return {id:p.productId || p.id, name:p.name, model:p.model, brand:p.brand, unit:purchaseUnit(p.unit),
-        quantity:p.quantity, cost:p.cost, prices:[...prices].sort(([a],[b]) => a-b)};
+        quantity:p.quantity, cost:p.cost, prices:orderPrices(p)};
     }).sort((a,b) => a.id.localeCompare(b.id) || a.unit.localeCompare(b.unit));
   }
   const input = JSON.stringify([snap.amounts, sorted(snap.projects), sorted(snap.rooms), sorted(snap.tasks),
@@ -255,7 +259,8 @@ export function compareProposals(before, after, notes = []) {
   const productChanges = compareRecords(before.products,after.products,(a,b) => {
     const x = a ? qty(a.quantity) : 0, y = b ? qty(b.quantity) : 0, change = difference(x,y,qty);
     const beforeCost = a ? money(a.cost) : 0, afterCost = b ? money(b.cost) : 0, costChange = difference(beforeCost,afterCost);
-    if (a && b && !change && !costChange && a.name === b.name && a.model === b.model && JSON.stringify(a.offers) === JSON.stringify(b.offers)) return null;
+    if (a && b && !change && !costChange && a.name === b.name && a.model === b.model && a.brand === b.brand &&
+        JSON.stringify(orderPrices(a)) === JSON.stringify(orderPrices(b))) return null;
     return {unit:(b || a).unit,before:x,after:y,change,beforeCost,afterCost,costChange, beforeOffers:a?.offers,afterOffers:b?.offers};
   }, purchaseKeys(before.products,after.products));
   const taskChanges = compareRecords(before.tasks,after.tasks,(a,b) => {
