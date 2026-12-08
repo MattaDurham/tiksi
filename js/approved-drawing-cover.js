@@ -128,43 +128,81 @@ function comparison(sheet, job, rooms, labels, warnings) {
   });
 }
 
+const coverIndexLimit = 30;
+const supplementTitles = new Map([
+  ['G-003','Proposal change log'], ['G-004','Full drawing index'],
+  ['G-101','Scope and room pricing'], ['G-201','Work schedule'],
+]);
+
 function indexRows(sheets, source) {
-  let rows=sheets.map((s,i) => ({ first:s, last:s, firstPage:i+1, lastPage:i+1 }));
-  // Retain each main sheet when its detail runs span several pages. Long cut/stock series share
-  // an index line; its number and page range still locate every sheet in the actual order.
-  function merge(key) {
-    const next=[];
-    for (const r of rows) {
-      const prev=next.at(-1);
-      if (prev && key(prev.first) === key(r.first)) { prev.last=r.last; prev.lastPage=r.lastPage; }
-      else next.push({...r});
-    }
-    rows=next;
-  }
-  const base=s => s.number.split('.')[0];
-  const sourceNumber=s => source.has('sheet:'+base(s)) ? base(s) : '';
-  if (rows.length > 30) merge(base);
-  if (rows.length > 30) merge(s => sourceNumber(s) || /^[A-Z]+-\d\d/.exec(s.number)?.[0] || base(s));
-  if (rows.length > 30) merge(s => sourceNumber(s) || /^[A-Z]+/.exec(s.number)?.[0] || base(s));
-  if (rows.length > 30) merge(s => /^(?:G-00[12]|A-101)$/.test(base(s)) ? base(s) :
-    /^[A-Z]+-\d\d/.exec(s.number)?.[0] || base(s));
-  if (rows.length > 30) {
-    const size=Math.ceil(rows.length / 30), copy=rows; rows=[];
-    for(let i=0;i<copy.length;i+=size) rows.push({...copy[i],last:copy[Math.min(copy.length-1,i+size-1)].last,lastPage:copy[Math.min(copy.length-1,i+size-1)].lastPage});
-  }
-  return rows.map(r => {
-    const sh=r.first, single=r.last===sh, prefix=sh.number.split('-')[0]+'-';
-    const numberLabel=single ? sh.number : sh.number+'–'+(r.last.number.startsWith(prefix) ? r.last.number.slice(prefix.length) : r.last.number);
+  const base = sh => sh.number.split('.')[0];
+  function sheetTitle(sh) {
+    if (supplementTitles.has(base(sh))) return supplementTitles.get(base(sh));
     const old = source.get('Index title '+sh.number);
-    const oldSheet = source.get('sheet:'+sh.number);
-    let title = single && old && oldSheet?.title === sh.title ? old.text : sh.indexTitle || sh.title;
-    if (!single && sh.number.split('.')[0] !== r.last.number.split('.')[0]) {
-      const names=sheets.slice(r.firstPage-1,r.lastPage).map(s=>s.title);
-      const series=[[/cut|fabrication/i,'Cut layouts'],[/stock|purchas|order/i,'Stock and purchasing'],[/elevation/i,'Room elevations'],
-        [/scope|pricing/i,'Scope and room pricing'],[/schedule/i,'Work schedules'],[/index/i,'Drawing index']];
-      title=series.find(([pattern])=>names.every(t=>pattern.test(t)))?.[1] || 'Drawing details';
+    if (old && source.get('sheet:'+sh.number)?.title === sh.title) return old.text;
+    if (sh.title === 'Chair rail and wall panel options') return 'Rail and panel options';
+    return sh.indexTitle || sh.title;
+  }
+  let rows = sheets.map((sh,i) => ({ first:sh, last:sh, firstPage:i+1, lastPage:i+1, title:sheetTitle(sh) }));
+  // Merge only adjacent sheets about the same subject. The visible page range stays exact
+  // and the link always lands on that subject's first sheet in the current selection.
+  function mergeRuns(key, caption, bounded = false) {
+    if (rows.length <= coverIndexLimit) return;
+    const result = [];
+    let reduction = rows.length - coverIndexLimit;
+    for (let i=0;i<rows.length;) {
+      const name = key(rows[i].first);
+      let end = i+1;
+      while (name && end<rows.length && key(rows[end].first) === name) end++;
+      const count = end-i;
+      const slots = bounded ? Math.max(1,count-reduction) : 1;
+      for (let n=0;n<slots;n++) {
+        const from=i+Math.floor(n*count/slots), to=i+Math.floor((n+1)*count/slots)-1;
+        const a=rows[from], b=rows[to];
+        result.push(from===to ? a : {...a,last:b.last,lastPage:b.lastPage,title:caption(name,a,b)});
+      }
+      reduction=Math.max(0,reduction-(count-slots));
+      i=end;
     }
-    return {number:numberLabel, title, page:single ? String(r.firstPage) : r.firstPage+'–'+r.lastPage, target:sh.viewports[0]?.id};
+    rows=result;
+  }
+
+  mergeRuns(base,(_,a)=>a.title);
+  const stockSubject = sh => {
+    if (!sh.number.startsWith('F-')) return '';
+    const role = sh.title.split(' · ').at(-1);
+    if (role === 'board cuts') return 'Individual board cuts';
+    if (role === 'sheet layout') return 'Sheet cutting layouts';
+    if (role === sh.title) return sh.title;
+    return role[0].toUpperCase()+role.slice(1)+' cuts';
+  };
+  mergeRuns(sh=>sh.number.startsWith('M-') && sh.title === 'Shopping list' ? sh.title : stockSubject(sh),name=>name);
+  mergeRuns(sh=>/^Cut list\s*[|·]/i.test(sh.title) && 'Room cut lists',name=>name);
+  mergeRuns(sh=>/^Stock layout\s*[|·]/i.test(sh.title) && 'Room stock layouts',name=>name);
+
+  // Larger sets may need a broader stock entry or several adjacent architectural sheets
+  // on one line. Retain each general supplement as its own linked entry.
+  mergeRuns(sh=>sh.number.startsWith('F-') && 'Board and sheet cuts',name=>name);
+  function rangeTitle(_,a,b) {
+    const first=a.title.replace(/\s+\d+$/,'');
+    const last=b.title.replace(/\s+\d+$/,'');
+    return first===last ? first : a.title+' – '+b.title;
+  }
+  const discipline = sh => sh.number.split('-')[0];
+  const canGroup = sh => !supplementTitles.has(base(sh)) && !/^G-00[12]$/.test(base(sh));
+  mergeRuns(sh=>canGroup(sh) && /^[A-Z]+-\d/.exec(sh.number)?.[0],rangeTitle,true);
+  mergeRuns(sh=>canGroup(sh) && discipline(sh),rangeTitle,true);
+  // A custom template may use many unrelated sheet prefixes. Its real titles and page
+  // ranges remain accessible; the full-index entry still keeps a direct page target.
+  mergeRuns(sh=>canGroup(sh) && 'other',rangeTitle,true);
+
+  return rows.map(r => {
+    const first = r.first.number, last = r.last.number, prefix = discipline(r.first)+'-';
+    const numberLabel = base(r.first)===base(r.last) ? first :
+      first+'–'+(last.startsWith(prefix) ? last.slice(prefix.length) : last);
+    return {number:numberLabel, title:r.title,
+      page:r.firstPage===r.lastPage ? String(r.firstPage) : r.firstPage+'–'+r.lastPage,
+      target:r.first.viewports[0]?.id};
   });
 }
 
@@ -176,7 +214,7 @@ function addIndex(sheet, slots, sheets) {
   indexRows([sheet,...sheets],slots).forEach((r,i) => {
     const top=3.259+i*.168, boxH=.152;
     text(sheet,'Index number',r.number,[14.105,top,.51,boxH],7.25,{target:r.target,min:5.45});
-    text(sheet,'Index title',compact(r.title,1.47,7.3),[14.63,top,1.47,boxH],7.3,{target:r.target});
+    text(sheet,'Index title',compact(r.title,1.47,6.65),[14.63,top,1.47,boxH],7.3,{target:r.target,min:6.65});
     text(sheet,'Index page',r.page,[16.095,top,.35,boxH],7.1,{target:r.target,min:5.5});
   });
 }

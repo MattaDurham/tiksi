@@ -94,6 +94,10 @@ function bindSheet(sheet, entry, selected, property, bindings, stateKey, trims) 
   if (entry.requireRole && ![...selected.values()].some(s => s.choices[entry.requireRole])) return null;
   if (entry.requireDetail && !scope?.parts.some(p => entry.requireDetail.includes(p.detailSheet))) return null;
   const views = [];
+  // The issued sheet sometimes used a photographic overlay for a painted section.
+  // When that plate is retired, expose the live joint lines in its original frame.
+  const uncovered = new Set(sheet.viewports.flatMap((v, i, all) =>
+    v.kind === 'image' && entry.views?.[v.id]?.drop && all[i-1]?.kind === 'section' ? [all[i-1].id] : []));
   for (const v of sheet.viewports) {
     const rule = entry.views?.[v.id] || {}, local = rule.roomId ? selected.get(rule.roomId) : scope;
     if (rule.roomId && !local || rule.drop) continue;
@@ -113,7 +117,7 @@ function bindSheet(sheet, entry, selected, property, bindings, stateKey, trims) 
       views.push({ ...v, text, ...(rule.targetId ? { targetViewportId:rule.targetId } : {}) });
     } else if (['section','elevation','view3d','plan'].includes(v.kind)) {
       const tags = Object.fromEntries(Object.entries(v.tags || {}).filter(([k]) => !Object.hasOwn(property.programTags || {}, k.replace(/:[ep]$/, ''))));
-      views.push({ ...v, tags, ...(rule.limit ? { limitToLine:true } : {}) });
+      views.push({ ...v, tags, ...(uncovered.has(v.id) ? { style:'lines' } : {}), ...(rule.limit ? { limitToLine:true } : {}) });
     } else views.push({ ...v });
   }
   return { ...sheet, title:entry.title || sheet.title, viewports:views };

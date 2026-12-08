@@ -94,3 +94,48 @@ test('a scope edited after layout approval immediately replaces the printed proj
   assert.match(revision,/Replace the east wall panel/);
   assert.doesNotMatch(revision,/Approved short scope|Approved heading/);
 });
+
+test('the cover index keeps the full index directly linked and maps fabrication runs to their subjects', () => {
+  const {property, job, rooms, template}=sample([group('wood','Lining',8,200)]);
+  const rest=[];
+  const add=(number,title)=>rest.push({number,title,viewports:[{id:'heading-'+number}]});
+  add('G-002','Finish options');
+  add('A-101','Plan and schedule');
+  add('A-103','Site photographs');
+  for(let i=1;i<=6;i++) add('A-20'+i,'Elevation '+i);
+  for(let i=1;i<=6;i++) add('A-50'+i,'Construction detail '+i);
+  add('A-600','Room register');
+  for(let i=1;i<=5;i++) add('A-60'+i,'Cut list | Room '+i);
+  for(let i=1;i<=5;i++) add('A-62'+i,'Stock layout | Room '+i);
+  add('A-630','Order and field release');
+  for (const [base,title,count] of [['G-003','Proposal change log',6],['G-004','Drawing index',4],
+    ['G-101','Selected scope and room pricing',3],['G-201','Work schedule',4]]) {
+    for (let j=1;j<=count;j++) add(base+(j===1?'':'.'+j),title);
+  }
+  for(let i=1;i<=3;i++) add('M-00'+i,'Shopping list');
+  for(let i=1;i<=63;i++) {
+    const role=i<=6 ? 'baseboard' : i<=11 ? 'fascia' : i<=18 ? 'cap' : 'board cuts';
+    add('F-'+String(i).padStart(3,'0'),'Room '+(i%5+1)+' · '+role);
+  }
+  assert.equal(rest.length+1,111);
+  const cover=approvedCover(property,job,template,rooms,[],rest);
+  const index=cover.viewports.filter(v=>v.title==='Index number').map(v=>({
+    number:v.text, title:cover.viewports.find(t=>t.title==='Index title' && t.y===v.y).text,
+    page:cover.viewports.find(t=>t.title==='Index page' && t.y===v.y).text, target:v.targetViewportId,
+  }));
+  assert.ok(index.length>=25 && index.length<=30);
+  for(const s of ['A-101','A-201','A-203','A-206','A-503','A-630']) assert.ok(index.some(r=>r.number===s));
+  assert.deepEqual(index.find(r=>r.number==='G-004'),
+    {number:'G-004',title:'Full drawing index',page:'35–38',target:'heading-G-004'});
+  assert.deepEqual(index.filter(r=>r.number.startsWith('F-')).map(r=>r.title),
+    ['Baseboard cuts','Fascia cuts','Cap cuts','Individual board cuts']);
+  for(const title of ['Room cut lists','Room stock layouts','Proposal change log','Scope and room pricing','Work schedule','Shopping list'])
+    assert.ok(index.some(r=>r.title===title),title);
+  let page=1;
+  for(const row of index) {
+    const [start,end=start]=row.page.split('–').map(Number);
+    assert.equal(start,page);
+    page=end+1;
+  }
+  assert.equal(page,112);
+});
