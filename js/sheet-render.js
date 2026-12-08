@@ -507,9 +507,11 @@ export function planMarksSvg(v, targets, links) {
     const x1 = m.X(ax), y1 = m.Y(ay), x2 = m.X(bx), y2 = m.Y(by);
     out.push(`<line x1="${n3(x1)}" y1="${n3(y1)}" x2="${n3(x2)}" y2="${n3(y2)}" stroke="#b3261e" stroke-width="0.8" stroke-dasharray="7 2 1.5 2"/>`);
     for (const [x, y] of [[x1, y1], [x2, y2]]) {
-      const tx = x + f.nx * 10, ty = y + f.ny * 10;
       const left = x - width / 2, top = y - 6;
-      out.push(`<path d="M ${n3(x + f.ny * 4)} ${n3(y - f.nx * 4)} L ${n3(tx)} ${n3(ty)} L ${n3(x - f.ny * 4)} ${n3(y + f.nx * 4)} Z" fill="#b3261e"/>`,
+      const distance = Math.min(width/2/Math.abs(f.nx),6/Math.abs(f.ny));
+      const arrowX = x+f.nx*distance, arrowY = y+f.ny*distance;
+      const tipX = arrowX+f.nx*9, tipY = arrowY+f.ny*9;
+      out.push(`<path d="M ${n3(arrowX + f.ny * 4)} ${n3(arrowY - f.nx * 4)} L ${n3(tipX)} ${n3(tipY)} L ${n3(arrowX - f.ny * 4)} ${n3(arrowY + f.nx * 4)} Z" fill="#b3261e"/>`,
         `<rect x="${n3(left)}" y="${n3(top)}" width="${width}" height="12" rx="3" fill="#fff" stroke="#b3261e" stroke-width="0.8"/>`,
         `<text x="${n3(x)}" y="${n3(y + 2.4)}" text-anchor="middle" font-size="6.5" font-weight="700" fill="#b3261e">${escapeHtml(label)}</text>`);
       const x1 = Math.max(0, left), y1 = Math.max(0, top), x2 = Math.min(v.w * 72, left + width), y2 = Math.min(v.h * 72, top + 12);

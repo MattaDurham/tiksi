@@ -63,3 +63,18 @@ test('installation follows room-specific work order across projects, preserving 
   assert.ok(Math.abs(work.reduce((n,t)=>n+t.row.hours,0) - 10) < 1e-8);
   assert.ok(work.at(-1).row.phase === 6);
 });
+
+test('prescribed room batches retain finish stages and complete before the next batch starts', () => {
+  const batch=['Bed A','Bed B'];
+  const options={hoursPerDay:8, recoatHours:16, touchDryHours:6, primerDryHours:.75, fillDryHours:2, benchCoat:true,
+    roomBatches:[batch,['Hall'],['Living']]};
+  const items=['Living','Hall',...batch].map(name=>({id:name,kind:'item',
+    project:{id:name,roomId:name},room:{name},hours:6,item:{phaseShares:[0,0,.5,0,.25,.25,0]}}));
+  const work=roomSequence([{p:{id:'job'},items}],'2026-12-08',options).timeline;
+  assert.deepEqual([...new Set(work.map(x=>x.name))].slice(0,2).sort(),batch);
+  const bounds=names=>work.filter(x=>names.includes(x.name));
+  for (const [before,after] of [[batch,['Hall']],[['Hall'],['Living']]]) {
+    assert.ok(Math.max(...bounds(before).map(x=>x.ef))<=Math.min(...bounds(after).map(x=>x.es)));
+  }
+  assert.equal(work.at(-1).name,'Living');
+});

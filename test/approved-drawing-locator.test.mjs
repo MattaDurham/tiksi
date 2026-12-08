@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { approvedLocatorSheet } from '../js/approved-drawing-locator.js';
+import { approvedLocatorSheet, approvedRoomScheduleSheet } from '../js/approved-drawing-locator.js';
 
 const view = (id, kind='text', extra={}) => ({id,kind,title:id,x:1,y:2,w:5,h:4,text:id,...extra});
 const openingPlan = view('opening','plan',{levelId:'main'}), outerPlan = {...openingPlan,id:'outer'};
@@ -31,4 +31,22 @@ test('locator reuses the approved plan frames and links only current elevations 
   assert.equal(visits.length,3);
   assert.ok(visits[1].x-visits[0].x>visits[2].x-visits[1].x);
   assert.deepEqual(template.sheets[0].viewports[0],openingPlan);
+});
+
+test('opening locations and room timing use separate backgrounds and no elevation locator', () => {
+  const source=structuredClone(template);
+  source.sheets.push({id:'calendar',number:'A-102',title:'Room pricing and schedule',viewports:[view('calendar-heading')]});
+  source.locator.scheduleSheet='A-102';
+  source.sheets[0].viewports[0].center=[0,0];
+  source.sheets[0].viewports[0].scale=111;
+  const building={...property,rooms:[{id:'h',pts:[[0,0],[0,2],[2,2],[2,0]]}]};
+  const hall={name:'Hall',project:{roomId:'h'},hours:{likely:9}};
+  const job={origin:'2026-12-23',groups:[{rooms:[hall]}],schedule:{days:2,
+    rows:[{id:'first',project:hall.project}],sched:{first:{es:0,ef:1.1}}}};
+  const maps=[approvedLocatorSheet(building,job,source,sheets),approvedRoomScheduleSheet(building,job,source,sheets)];
+  const views=maps.flatMap(s=>s.viewports);
+  assert.equal(views.length,new Set(views.map(v=>v.id)).size);
+  assert.ok(!views.some(v=>v.id==='outer'||v.id==='m'));
+  const calendar=maps[1].viewports.find(v=>v.id==='approved-locator-calendar');
+  assert.ok(calendar.marks.some(m=>m.value?.includes('Hall')));
 });

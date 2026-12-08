@@ -83,7 +83,9 @@ function run(order, cal, hours, waits, stageBoth, batchLast) {
     // When the only ready work is in the next room, a finished room may keep
     // its protection while its coating dries.
     const drying = open.some(r => r.room.steps[r.index].phase >= 6);
-    const allowed = open.length >= (drying ? 3 : 2) ? open : live;
+    const activeBatch = live[0].room.batch;
+    const eligible = activeBatch == null ? live : live.filter(r => r.room.batch === activeBatch);
+    const allowed = open.length >= (drying ? 3 : 2) ? open : eligible;
     const available = allowed.filter(r => r.ready <= now + EPS);
     const firstCoat = stageBoth && drying && available.find(r =>
       r.room.steps[r.index].phase <= 5 && (r.opened || stageBoth === 2));
@@ -140,14 +142,24 @@ export function roomSequence(plans, start, options) {
   const hours = options.hoursPerDay;
   if (!(hours > 0 && hours <= 16) || !Number.isFinite(Date.parse(start + 'T08:00:00Z'))) return null;
   if (['fillDryHours','primerDryHours','recoatHours','touchDryHours'].some(k => !Number.isFinite(options[k]) || options[k] < 0)) return null;
-  const rooms = roomTasks(plans).filter(r => r.steps.length);
+  const indexed = new Map();
+  const roomBatches = Array.isArray(options.roomBatches) ? options.roomBatches.filter(Array.isArray) : [];
+  roomBatches.forEach((batch, i) => batch.forEach(id => {
+    if (typeof id === 'string' && !indexed.has(id)) indexed.set(id, i);
+  }));
+  const batchOf = room => indexed.size ? indexed.get(room.key) ?? roomBatches.length : null;
+  const rooms = roomTasks(plans).filter(r => r.steps.length).map(r => ({ ...r, batch:batchOf(r) }))
+    .sort((a, b) => (a.batch ?? 0) - (b.batch ?? 0));
   if (!rooms.length) return null;
   const cal = calendar(start, hours);
   const waits = { 3: options.fillDryHours, 4: options.primerDryHours, 5: options.recoatHours, touchDry: options.touchDryHours };
   let candidates = [];
   function tryOrder(order, remaining) {
     if (remaining.length && rooms.length <= 6) {
-      for (const room of remaining) tryOrder([...order, room], remaining.filter(r => r !== room));
+      for (const room of remaining) {
+        if (room.batch !== remaining[0].batch) break;
+        tryOrder([...order, room], remaining.filter(r => r !== room));
+      }
       return;
     }
     for (const stageBoth of [0, 1, 2]) for (const batchLast of [0, 1, 2]) {

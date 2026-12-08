@@ -63,7 +63,7 @@ export async function renderPdfPage(id, page, longPx, buffer, followLinks = fals
         if (!dest?.length) continue;
         const to = (typeof dest[0] === 'number' ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
         if (to < 1 || to > doc.numPages) continue;
-        target = { page: to };
+        target = { page: to, ...(typeof annotation.dest === 'string' ? { targetId: annotation.dest } : {}) };
       }
       const [x1, y1, x2, y2] = annotation.rect;
       const [ax, ay] = base.convertToViewportPoint(x1, y1);
