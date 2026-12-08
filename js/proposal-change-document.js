@@ -49,6 +49,10 @@ function sourceCitation(value) {
 export function proposalChangeContent(property, job) {
   property ||= { name: job?.root.name || 'Project' };
   const snapshot = job ? proposalSnapshot(property, job, { date: isoToday(), products: ws.data.products || [] }) : null;
+  return changeContentForSnapshot(property, snapshot);
+}
+
+export function changeContentForSnapshot(property, snapshot) {
   const baseline = resolveProposalBaseline(property);
   const priorLabel = baseline?.kind === 'sent' ? 'Last proposal sent' : 'Previous saved issue';
   const prior = baseline ? join(priorLabel, baseline.label, dated(baseline.date)) : '';

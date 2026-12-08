@@ -66,7 +66,7 @@ function entriesFor(review, content) {
   content.sections.forEach((section,si) => section.rows.forEach((row,ri) =>
     add('row/'+si+'/'+ri,section.title,row[0],row.slice(1).join(' '),{kind:'row',section,row})));
   if (review) review.sources.forEach((source,side) => source.pages.forEach((page,i) =>
-    add(sheetKey(side,i+1),dateOf(source)+' · complete text',titleOf(page),[page.text,page.imprint,'page '+(i+1)].join(' '),
+    add(sheetKey(side,i+1),dateOf(source)+' · complete text',titleOf(page),[page.text,page.imprint,...(page.insets || []).map(v=>v.title+' '+v.text),'page '+(i+1)].join(' '),
       {kind:'sheet',side,page,n:i+1})));
   return entries;
 }
@@ -97,6 +97,7 @@ function detail(entry, review, property, content) {
     '<a class="pr-original" href="'+original(property,s,n)+'">Open original PDF at page '+n+'</a>'+
     '<details class="pr-block" data-review-figure><summary>View original sheet</summary><div data-review-image></div></details>'+
     '<details open class="pr-block"><summary>Sheet text</summary><div class="pr-verbatim">'+esc(page.text)+'</div></details>'+
+    (page.insets || []).map(v=>'<details open class="pr-block"><summary>'+esc(v.title)+'</summary><div class="pr-verbatim">'+esc(v.text)+'</div></details>').join('')+
     '<details class="pr-block"><summary>Sheet title block</summary><div class="pr-verbatim">'+esc(page.imprint)+'</div></details>';
 }
 
