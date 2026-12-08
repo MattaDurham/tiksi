@@ -9,6 +9,11 @@ import { drawingArea, numberViewports, normalizeViewport } from './doc-sets.js';
 import { workingModelSheets } from './working-model-sheets.js';
 import { workingFabricationSheets } from './working-fabrication-sheets.js';
 import { proposalChangeContent } from './proposal-change-document.js';
+import { approvedCover } from './approved-drawing-cover.js';
+import { approvedOptionsSheet } from './approved-drawing-options.js';
+import { approvedLocatorSheet } from './approved-drawing-locator.js';
+import { approvedElevationSheets } from './approved-drawing-elevations.js';
+import { approvedFabricationSheets } from './approved-drawing-fabrication.js';
 
 const money = n => Number(n).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const quantity = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -194,8 +199,8 @@ function schedulePages(job) {
   return flow.pages;
 }
 
-function indexPages(content) {
-  const flow = pageFlow('G-002', 'Drawing index');
+function indexPages(content, first = 'G-002') {
+  const flow = pageFlow(first, 'Drawing index');
   flow.table(['SHEET','DRAWING'], content.map(sh => [sh.number, sh.title]), [X, 2.3, RIGHT],
     { links: content.map(sh => sh.viewports[0]?.id) });
   return flow.pages;
@@ -363,6 +368,55 @@ function selectedJob(property, data) {
   return selectedDocumentJobs(programProjects(property, data), property.programStart || data.settings.programStart || isoToday());
 }
 
+// Keep the issued numbering of surviving details when supplemental drawings are added.
+function numberApprovedDetails(set, template) {
+  const previous = new Map(template.sheets.flatMap(s => s.viewports.filter(v => v.showTitle && v.number > 0).map(v => [v.id, v.number])));
+  let next = Math.max(0, ...previous.values());
+  for (const sh of set.sheets) for (const v of sh.viewports) {
+    v.number = v.showTitle && v.kind !== 'text' ? previous.get(v.id) || ++next : 0;
+  }
+}
+
+function useApprovedFormat(set, property, job, format, scope, schedule, changes, warnings) {
+  const source = property.docSets?.find(s => s.id === format.templateSetId);
+  if (!source?.sheets?.length) return false;
+  const template = { ...format, sheets: source.sheets };
+  const models = approvedElevationSheets(property, job, template);
+  const detail = workingFabricationSheets(property, job);
+  const shop = approvedFabricationSheets(property, job, template, detail);
+  const options = approvedOptionsSheet(property, job, template);
+  const locator = approvedLocatorSheet(property, job, template, models);
+  const core = [options,locator,...models,...shop].filter(Boolean);
+  // Preserve the sequence of the approved set. A continuation follows the base sheet.
+  const pages = new Map(source.sheets.map((s,i) => [s.number,i]));
+  const order = n => pages.get(n.split('.')[0]) ?? Infinity;
+  core.sort((a,b) => order(a.number) - order(b.number) || a.number.localeCompare(b.number, 'en', {numeric:true}));
+  set.name = format.name || source.name;
+  set.paper = source.paper;
+  set.orientation = source.orientation;
+  set.titleBlock = { ...set.titleBlock, ...source.titleBlock, ...format.titleBlock };
+  const rooms = selectedDocumentRooms(job);
+  const coverTarget = {number:'G-001', title:'Project summary and drawing index', viewports:[{id:'work-sheet-G-001-v1'}]};
+  let directory = [];
+  // G-002 belongs to the options. Keep the full clickable index in its own supplement.
+  for (;;) {
+    const index = indexPages([coverTarget,...core,...changes,...directory,...scope,...schedule,...detail], 'G-004');
+    if (index.length === directory.length) { directory = index; break; }
+    directory = index;
+  }
+  const rest = [...core,...changes,...directory,...scope,...schedule,...detail];
+  const cover = approvedCover(property,job,template,rooms,warnings,rest);
+  set.approvedLayout = { id:source.id, documentId:format.sourceDocumentId, pdfHash:format.sourcePdfHash,
+    revision:format.sourceRevision, title:cover.viewports.find(v => v.title === 'Set title')?.text || set.name };
+  // The cover supplies its own stable target for links in the complete index.
+  for (const v of directory[0]?.viewports || []) {
+    if (v.targetViewportId === coverTarget.viewports[0].id) v.targetViewportId = cover.viewports[0]?.id;
+  }
+  set.sheets = [cover,...rest];
+  numberApprovedDetails(set,template);
+  return true;
+}
+
 function compose(property, sourceSet, data) {
   const id = workingSetId(property), saved = sourceSet?.id === id ? sourceSet : null;
   const job = selectedJob(property, data);
@@ -387,6 +441,10 @@ function compose(property, sourceSet, data) {
   const content = proposalChangeContent(property, job);
   Object.assign(set, changeReferences(content));
   const changes = content.baseline ? changePages(content) : [];
+  if (property.workingDrawingFormat?.version === 1) {
+    if (useApprovedFormat(set,property,job,property.workingDrawingFormat,scope,schedule,changes,warnings)) return set;
+    set.issueWarnings.push('The approved layout is missing. Restore its drawing set before issuing.');
+  }
   const otherSheets = [...workingModelSheets(property, job), ...workingFabricationSheets(property, job)];
   const directory = coverContents(cover, property, job, warnings, selectedDocumentRooms(job), scope, schedule, otherSheets, changes);
   const contents = [cover, ...changes, ...scope, ...schedule, ...otherSheets];

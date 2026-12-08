@@ -41,14 +41,17 @@ function wrap(s, maxWidth, size) {
 }
 
 class Paper {
-  constructor(sheets, prefix, title, subtitle) {
+  constructor(sheets, prefix, title, subtitle, source) {
     this.sheets = sheets; this.prefix = prefix; this.title = title; this.subtitle = subtitle;
+    this.source = source;
     this.next();
   }
   next() {
     const number = this.prefix + '-' + String(this.sheets.length + 1).padStart(3,'0');
     this.view = { id:'vp-work-' + number, kind:'fabrication', title:this.title, number:0, showTitle:false, ...box, marks:[] };
-    this.sheets.push({ id:'work-sheet-' + number, number, title:this.title, viewports:[this.view] });
+    const sheet = { id:'work-sheet-' + number, number, title:this.title, viewports:[this.view] };
+    if (this.source) Object.defineProperty(sheet,'stockIndex',{value:{...this.source,boards:new Set(),cuts:new Set()}});
+    this.sheets.push(sheet);
     this.y = 3;
     this.paragraph(this.title, {size:18,bold:true});
     this.paragraph(this.subtitle, {size:9,color:'muted'});
@@ -131,6 +134,7 @@ function boardGroup(paper, stock, lines, roomName) {
     const status = [board.mark,dim(length)+' stock',Number.isFinite(drop) && dim(drop)+' usable offcut',board.gapIn > 0 && dim(board.gapIn)+' cut spacing'].filter(Boolean).join(' · ');
     function header() {
       paper.paragraph(status, {size:9.5,bold:true});
+      paper.sheets.at(-1).stockIndex.boards.add(board.mark);
       if (length > 0 && parts.some(p => Number.isFinite(p.start) && Number.isFinite(p.end))) {
         const top = paper.y + 1;
         paper.rect(0,top,width,12,'light');
@@ -148,6 +152,7 @@ function boardGroup(paper, stock, lines, roomName) {
     for (const {line,mark,start,end,finished} of parts) {
       const refs = [line.wall, line.openingMark].filter(Boolean).join(' · ');
       paper.grid([mark, [line.name,refs].filter(Boolean).join(' · '),dim(start)+' – '+dim(end),dim(finished),cutEndDetails(line,common)],partCols,{repeat:header});
+      paper.sheets.at(-1).stockIndex.cuts.add(mark);
     }
     if (!parts.length) paper.paragraph('Keep whole as spare.');
     paper.y += 5;
@@ -174,6 +179,7 @@ function sheetGroup(paper, stock, lines) {
     const tag = 'Sheet ' + n + ' · ' + two(stock.widthIn,stock.lengthIn) + ' stock';
     function header() {
       paper.paragraph(tag, {size:10,bold:true});
+      paper.sheets.at(-1).stockIndex.boards.add('Sheet '+n);
       paper.grid(['Cut mark','Location / part','Stock X, Y','Blank W × L','Finish W × L','Factory edge / finish outline'],cols,{heading:true});
     }
     paper.ensure(163);
@@ -205,6 +211,7 @@ function sheetGroup(paper, stock, lines) {
       const faces = (p.faceRectsIn || []).filter(r=>Array.isArray(r) && r.length === 4 && r.every(Number.isFinite));
       const outline = faces.length > 1 ? 'Retain the union, from lower left of finished piece (left, bottom → right, top):\n' + faces.map(r=>r.slice(0,2).map(dim).join(', ')+' → '+r.slice(2).map(dim).join(', ')).join('\n') : '';
       paper.grid([(i+1)+'. '+p.mark,p.name,[p.stockXIn,p.stockYIn].map(dim).join(', '),two(p.blankWidthIn??p.widthIn,p.blankLengthIn??p.lengthIn),two(p.widthIn,p.lengthIn),[edge && 'Keep '+edge+' factory edge',outline].filter(Boolean).join('\n')],cols,{repeat:header});
+      paper.sheets.at(-1).stockIndex.cuts.add(p.mark);
     }
     paper.y += 6;
   }
@@ -226,7 +233,8 @@ function stockPurchases(groups, products) {
       const title = roomName+' · '+role;
       const compactTitle = textLength(title,9) < 300;
       const paper = new Paper(cuts,'F',compactTitle ? title : 'Stock cuts',
-        [!compactTitle && title, group.job.name,group.name].filter(Boolean).join('   ·   '));
+        [!compactTitle && title, group.job.name,group.name].filter(Boolean).join('   ·   '),
+        {projectId:group.job.id,roomName,supplyId:group.id,productId:stock.productId});
       if (!entry.number) { entry.number = cuts.at(-1).number; entry.targetViewportId = paper.view.id; }
       if (stock.kind === 'sheet') sheetGroup(paper,stock,lines);
       else boardGroup(paper,stock,lines,roomName);

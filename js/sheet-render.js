@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { buildPropertyGroup, wallCapRects, disposeBuilt, roomInteriorPoint } from './geometry.js';
 import { programTagSelection } from './program-tags.js';
 import { loadScanObject, applyScanTransform, disposeScanObject } from './scans.js';
-import { detectModelTags, applyModelTagVisibility, applyPlanTagVisibility } from './tags-scene.js';
+import { detectModelTags, applyModelTagVisibility, applyPlanTagVisibility, nodeName } from './tags-scene.js';
 import { pendingTextureJobs } from './textures.js';
 import { wallsOn, roomsOn, openingsOn, levelHeight, polyArea, fmtLen, fmtArea, escapeHtml } from './store.js';
 import { orthoFrame, sectionPlane, lineFrame } from './doc-sets.js';
@@ -92,7 +92,7 @@ function applyViewTags(prop, group, overrides) {
 }
 
 // Build (or reuse) the model for this property: the traced plan plus visible mesh models.
-async function modelFor(prop, context) {
+async function modelFor(prop, context, propertyScans = prop.scans) {
   const sig = geometrySignature(prop) + (context?.key || '');
   if (built && built.sig === sig) return built.group;
   if (built) { scene.remove(built.group); for (const c of [...built.group.children]) if (c.userData.planGroup) disposeBuilt(c); built = null; }
@@ -114,7 +114,7 @@ async function modelFor(prop, context) {
     group.add(obj);
   }
   // Scans no longer in the property are dropped from the cache.
-  const live = new Set((prop.scans || []).map(s => s.id));
+  const live = new Set((propertyScans || []).map(s => s.id));
   for (const [id, entry] of scanCache) if (!live.has(id)) { scanCache.delete(id); entry.promise.then(o => o && disposeScanObject(o), () => {}); }
   built = { sig, group };
   scene.add(group);
@@ -223,6 +223,91 @@ async function settled(deadlineMs = 15000) {
   while (pendingTextureJobs() && performance.now() < end) await new Promise(r => setTimeout(r, 60));
 }
 
+// A saved room cutaway keeps the crop in room-relative coordinates, so moving the wall or
+// switching products uses today's plan and the selected meshes in the original camera.
+function cutawayRoomPolygon(points, bounds) {
+  let clipped = points;
+  for (const axis of [0, 1]) {
+    const values = points.map(p => p[axis]), lo = Math.min(...values), hi = Math.max(...values);
+    for (const side of [0, 1]) {
+      const limit = lo + (hi - lo) * bounds[side * 2 + axis];
+      const inside = v => side ? v <= limit : v >= limit;
+      const polygon = clipped;
+      clipped = [];
+      for (let i = 0; i < polygon.length; i++) {
+        const a = polygon[(i + polygon.length - 1) % polygon.length], b = polygon[i];
+        if (inside(a[axis]) !== inside(b[axis])) {
+          const t = (limit - a[axis]) / (b[axis] - a[axis]);
+          clipped.push(a.map((x, j) => x + t * (b[j] - x)));
+        }
+        if (inside(b[axis])) clipped.push(b);
+      }
+    }
+  }
+  return clipped;
+}
+
+export function cutawayProperty(prop, scope) {
+  const spans = new Map(scope.walls.map(w => [w.id, w]));
+  const walls = (prop.walls || []).filter(w => spans.has(w.id)).map(w => {
+    const r = spans.get(w.id), dx = w.bx - w.ax, dy = w.by - w.ay;
+    return { ...w, ax:w.ax + dx * r.from, ay:w.ay + dy * r.from,
+      bx:w.ax + dx * r.to, by:w.ay + dy * r.to, ...(r.low ? { height:r.low } : {}) };
+  });
+  const openings = (prop.openings || []).flatMap(o => {
+    const s = spans.get(o.wallId);
+    return s && !s.low && o.t >= s.from && o.t <= s.to ? [{ ...o, t:(o.t-s.from)/(s.to-s.from) }] : [];
+  });
+  const trims = (prop.trims || []).flatMap(t => {
+    const s = spans.get(t.wallId);
+    if (!s || (s.low && Number(t.y || 0) >= s.low)) return [];
+    const a = Math.max(t.f0 ?? 0, s.from), b = Math.min(t.f1 ?? 1, s.to);
+    return b > a ? [{ ...t, f0:(a-s.from)/(s.to-s.from), f1:(b-s.from)/(s.to-s.from) }] : [];
+  });
+  const rooms = (prop.rooms || []).filter(r => r.id === scope.roomId).map(r => ({
+    ...r, pts:cutawayRoomPolygon(r.pts, scope.bounds),
+  })).filter(r => r.pts.length >= 3);
+  const scanIds = new Set([...scope.scanIds, ...Object.keys(scope.fixedScans)]);
+  return { ...prop, walls, openings, trims, rooms, fixtures:[], scans:(prop.scans || []).filter(s => scanIds.has(s.id)) };
+}
+
+function maskCutawayMeshes(group, scope) {
+  const walls = new Map(scope.walls.map(w => [w.id,w])), hidden = [];
+  for (const scan of group.children.filter(o => o.userData.tagScan)) {
+    const requiredNames = scope.fixedScans[scan.userData.tagScan.id];
+    scan.traverse(mesh => {
+      if (!mesh.isMesh || !mesh.visible) return;
+      let part = mesh, wall, name = '';
+      while (part && part !== scan) {
+        wall ||= part.userData.wallId;
+        name += ' ' + nodeName(part);
+        part = part.parent;
+      }
+      if (requiredNames ? requiredNames.some(prefix => name.includes(prefix)) :
+        !walls.size || (wall && walls.has(wall) && (!walls.get(wall).low || /baseboard/i.test(name)))) return;
+      // Casing assets can reference their opening rather than a wall. Check their physical
+      // bounds if they have no wall metadata so selecting casing shows the local face.
+      if (!requiredNames && walls.size && !wall) {
+        mesh.geometry.computeBoundingBox();
+        const centre = mesh.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+        const onFace = [...walls.values()].some(w => {
+          const face = w.modelWall;
+          if (!face || (w.low && centre.y > w.low)) return false;
+          const dx = face.bx - face.ax, dy = face.by - face.ay, len2 = dx*dx + dy*dy;
+          if (!len2) return false;
+          const t = ((centre.x - face.ax)*dx + (centre.z - face.ay)*dy)/len2;
+          return t >= w.from - 0.02 && t <= w.to + 0.02 &&
+            Math.abs((centre.x - face.ax)*dy - (centre.z - face.ay)*dx) <= Math.sqrt(len2)*0.2;
+        });
+        if (onFace) return;
+      }
+      mesh.visible = false;
+      hidden.push(mesh);
+    });
+  }
+  return () => { for (const mesh of hidden) mesh.visible = true; };
+}
+
 // A viewport's model image at `width` x `height` pixels (a canvas), or null when it has no model view.
 export function renderViewport(prop, v, width, height, context) {
   return drawingJob(() => renderNow(prop, v, Math.max(16, Math.round(width)), Math.max(16, Math.round(height)), context));
@@ -231,7 +316,8 @@ export function renderViewport(prop, v, width, height, context) {
 async function renderNow(prop, v, width, height, context) {
   if (!['plan', 'section', 'elevation', 'view3d'].includes(v.kind)) return null;
   if (v.kind === 'plan' && v.layers && !v.layers.model) return null;
-  const group = await modelFor(prop, context);
+  const scope = v.kind === 'view3d' ? v.cutawayScope : null;
+  const group = await modelFor(scope ? cutawayProperty(prop, scope) : prop, context, prop.scans);
   await settled();
   applyViewTags(prop, group, v.tags || null);
   group.updateMatrixWorld(true);
@@ -239,7 +325,7 @@ async function renderNow(prop, v, width, height, context) {
   const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
   const reach = Math.max(size.length(), 10) * 2;
   let camera, clip = [];
-  setCeilings(group, v.ceilings !== false);
+  setCeilings(group, !scope && v.ceilings !== false);
   if (v.kind === 'view3d') {
     const c = v.camera, target = new THREE.Vector3(...c.target), eye = new THREE.Vector3(...c.position);
     const look = target.clone().sub(eye);
@@ -292,7 +378,11 @@ async function renderNow(prop, v, width, height, context) {
     camera.updateProjectionMatrix();
   }
   camera.updateMatrixWorld();
-  return draw({ camera, clip, style: v.style, width, height });
+  const undoMask = scope && maskCutawayMeshes(group, {
+    ...scope, walls:scope.walls.map(w => ({ ...w, modelWall:prop.walls.find(wall => wall.id === w.id) })),
+  });
+  try { return draw({ camera, clip, style: v.style, width, height }); }
+  finally { if (undoMask) undoMask(); }
 }
 
 // ---------- vector layer for plans ----------

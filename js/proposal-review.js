@@ -8,6 +8,7 @@ const dateOf = s => fmtDate(s.date);
 const titleOf = p => p.sheet + ' · ' + p.title;
 const btn = (key, label) => '<button type="button" class="pr-link" data-review-key="'+esc(key)+'">'+esc(label)+'</button>';
 const sheetKey = (side, page) => 'sheet/'+side+'/'+page;
+const editions = r => r.currentEdition ? [...r.sources, r.currentEdition] : r.sources;
 const original = (property, source, page = 1) => '#/documents?file='+encodeURIComponent(source.documentId)+
   '&amp;page='+page+'&amp;property='+encodeURIComponent(property.id);
 const searchable = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g,' ');
@@ -18,12 +19,18 @@ export function issuedReview(property) {
     Array.isArray(r.topics));
   const records = [...(property?.proposalSentHistory || []), property?.proposalBaseline,
     ...(property?.docSets || []).flatMap(set => set.revisions || [])].filter(Boolean);
-  return available.filter(r => r.sources.every(s => records.some(x => x.documentId === s.documentId && x.pdfHash === s.pdfHash)))
+  const review = available.filter(r => r.sources.every(s => records.some(x => x.documentId === s.documentId && x.pdfHash === s.pdfHash)))
     .sort((a,b) => String(b.sources[1].date).localeCompare(String(a.sources[1].date)))[0] || null;
+  if (!review?.currentEdition) return review;
+  const edition = review.currentEdition;
+  const saved = records.find(x => x.documentId === edition.documentId && x.pdfHash === edition.pdfHash);
+  if (saved && edition.pages?.length && Array.isArray(edition.clauses) && property.photos.some(f =>
+      f.id === edition.documentId && f.mime === 'application/pdf')) return review;
+  return { ...review, currentEdition: null };
 }
 
 function sheetLinks(review, side, refs) {
-  const pages = review.sources[side].pages;
+  const pages = editions(review)[side].pages;
   return '<div class="pr-refs">'+refs.filter(n => pages[n-1]).map(n => btn(sheetKey(side,n),pages[n-1].sheet+' · p. '+n)).join(' ')+'</div>';
 }
 
@@ -35,6 +42,10 @@ export function writtenComparison(review, property, content, print = false) {
     ['amounts','projects','rooms','tasks','products','schedule'].some(k => !sameJson(content.snapshot[k],revision.proposalSnapshot[k]));
   const line = (s,i) => print ? esc(s.label) : btn('source/'+i, dateOf(s)+' · '+s.label);
   let html = '<section class="pc-written"><h2>Issued scope comparison</h2><p class="pc-source">'+line(before,0)+' &nbsp; '+line(after,1)+'</p>';
+  if (review.currentEdition) {
+    const edition = review.currentEdition;
+    html += '<p>Latest drawings · '+line(edition,2)+(print ? '' : ' &nbsp; <a class="pr-original" href="'+original(property,edition)+'">Open saved PDF</a>')+'</p>';
+  }
   const reader = safeUrl(review.readerUrl);
   if (reader && !print) html += '<p><a class="pr-original" href="'+esc(reader)+'" target="_blank" rel="noopener noreferrer">Open comparison in Reader</a></p>';
   if (changed) html += '<p class="pc-note">This comparison records the two dated issues. The working selection has changed since they were prepared.</p>';
@@ -58,15 +69,15 @@ function entriesFor(review, content) {
   const entries = new Map();
   const add = (key, group, title, extra, fields) => entries.set(key,{key,group,title,search:searchable([title,group,extra].join(' ')),...fields});
   if (review) {
-    review.sources.forEach((s,i) => add('source/'+i,'Full proposal scope',dateOf(s)+' · '+s.label,
+    editions(review).forEach((s,i) => add('source/'+i,'Full proposal scope',dateOf(s)+' · '+s.label,
       s.clauses.map(c => c.text).join(' '),{kind:'source',side:i}));
     for (const topic of review.topics) add('topic/'+topic.id,topic.group,topic.title,
       [topic.before,topic.after,topic.why].join(' '),{kind:'topic',topic});
   }
   content.sections.forEach((section,si) => section.rows.forEach((row,ri) =>
     add('row/'+si+'/'+ri,section.title,row[0],row.slice(1).join(' '),{kind:'row',section,row})));
-  if (review) review.sources.forEach((source,side) => source.pages.forEach((page,i) =>
-    add(sheetKey(side,i+1),dateOf(source)+' · complete text',titleOf(page),[page.text,page.imprint,...(page.insets || []).map(v=>v.title+' '+v.text),'page '+(i+1)].join(' '),
+  if (review) editions(review).forEach((source,side) => source.pages.forEach((page,i) =>
+    add(sheetKey(side,i+1),dateOf(source)+' · '+source.label+' · complete text',titleOf(page),[page.text,page.imprint,...(page.insets || []).map(v=>v.title+' '+v.text),'page '+(i+1)].join(' '),
       {kind:'sheet',side,page,n:i+1})));
   return entries;
 }
@@ -85,7 +96,7 @@ function detail(entry, review, property, content) {
       '<details open class="pr-block"><summary>'+esc(dateOf(s))+'</summary><p>'+esc(i ? t.after : t.before)+'</p>'+
       sheetLinks(review,i,t.refs[i])+'</details>').join('')+'<h4>What changed and why</h4><p>'+esc(t.why)+'</p>';
   }
-  const s = review.sources[entry.side];
+  const s = editions(review)[entry.side];
   if (entry.kind === 'source') return '<p class="pr-meta">'+esc(dateOf(s))+'</p><h3>'+esc(s.label)+'</h3>'+
     s.clauses.map(c => '<details open class="pr-block"><summary>'+esc(c.heading)+'</summary><blockquote>'+esc(c.text)+'</blockquote>'+
       sheetLinks(review,entry.side,[c.page])+'</details>').join('')+
@@ -147,7 +158,7 @@ export function mountReviewPanel(layout, property, content, review, state) {
       image.textContent='Loading sheet…';
       try {
         const {renderPdfPage}=await import('./documents.js');
-        const r=await renderPdfPage(review.sources[entry.side].documentId,entry.n,1400);
+        const r=await renderPdfPage(editions(review)[entry.side].documentId,entry.n,1400);
         r.canvas.setAttribute('aria-label',entry.title);
         if (image.isConnected) image.replaceChildren(r.canvas);
       } catch { if (image.isConnected) image.textContent='The preview could not load. Open the original PDF above.'; }
