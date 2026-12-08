@@ -128,10 +128,13 @@ export function mount(root) {
   else if (previousProperty !== prop.id) { setId = ''; sheetId = ''; viewing = null; zoom = 0; status = ''; }
   if (!curSet()) { setId = prop.docSets[0]?.id || ''; sheetId = ''; selectedId = ''; }
   if (!curSheet()) sheetId = curSet()?.sheets[0]?.id || '';
-  const requested = new URLSearchParams(location.hash.split('?')[1] || '').get('file');
+  const query = new URLSearchParams(location.hash.split('?')[1] || '');
+  const requested = query.get('file');
   const original = requested || prop.clientIssue?.documentId;
-  if (original && prop.photos?.some(p => p.id === original && p.mime === 'application/pdf')) {
-    viewing = { kind: 'doc', id: original, page: 1 };
+  const pdf = original && prop.photos?.find(p => p.id === original && p.mime === 'application/pdf');
+  if (pdf) {
+    const page = requested ? Number(query.get('page')) : 1;
+    viewing = { kind: 'doc', id: original, page: Number.isInteger(page) && page >= 1 && page <= pdf.pageCount ? page : 1 };
     selectedId = ''; adjustId = '';
   }
   render();
