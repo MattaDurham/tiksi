@@ -58,15 +58,18 @@ function compact(value, width, font, maxLines = 1) {
 }
 
 function cropAndPhoto(sheet, property, options, selection, slots) {
-  const choice = options.photoBySelection?.[selection];
   const photos = property.photos || [];
-  const exact = choice?.photoId && photos.find(p => p.id === choice.photoId);
-  const selected = exact || photos.find(p => p.id === property.briefPhotoId);
   const source = [...slots.values()].find(v => v.kind === 'image' && v.showTitle !== false);
+  const projectView = source?.photoId && source.photoId !== property.briefPhotoId &&
+    photos.some(p => p.id === source.photoId && p.mime?.startsWith('image/'));
+  const candidates = [options.photoBySelection?.[selection],
+    projectView && {photoId:source.photoId,caption:[source.title,'Previously issued view'].filter(Boolean).join(' · '),crop:source.crop},
+    {photoId:property.briefPhotoId,caption:'Client reference photograph',crop:property.briefPhotoCrop}];
+  const selected = candidates.find(c => c?.photoId && photos.some(p => p.id === c.photoId));
   if (!selected) return;
   const bounds = source || {x:7.27,y:.62,w:6.35,h:3.55};
   sheet.viewports.push(normalizeViewport({id:source?.id || 'approved-cover-photo',kind:'image',showTitle:true,number:1,page:1,
-    title:exact ? choice.caption || 'Selected design' : 'Client reference photograph', photoId:selected.id, crop:exact ? choice.crop : property.briefPhotoCrop,
+    title:selected.caption || 'Selected design',photoId:selected.photoId,crop:selected.crop,
     x:bounds.x, y:bounds.y, w:bounds.w, h:bounds.h}));
 }
 

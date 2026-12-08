@@ -40,6 +40,23 @@ function sample(groups, many = 1, warnings = []) {
 }
 const contents = sh => sh.viewports.filter(v=>v.kind==='text').map(v=>v.text).join('\n');
 
+test('an approved project view stays on the cover when an option has no matching rendering', () => {
+  const {property,job,template,rooms}=sample([group('rail','Rail',2,60)]);
+  const frame=template.sheets[0].viewports[0];
+  Object.assign(frame,{photoId:'original',title:'Project hall',crop:[.1,.1,.8,.8]});
+  property.photos.push({id:'original',mime:'image/jpeg'},{id:'revised',mime:'image/png'});
+  template.cover.photoBySelection={rail:{photoId:'revised',caption:'Hall with flat rail'}};
+  const image=()=>approvedCover(property,job,template,rooms).viewports.find(v=>v.kind==='image');
+  assert.equal(image().photoId,'revised');
+  assert.equal(image().title,'Hall with flat rail');
+  template.cover.photoBySelection.rail.photoId='missing';
+  assert.equal(image().photoId,'original');
+  assert.equal(image().title,'Project hall · Previously issued view');
+  assert.deepEqual(image().crop,frame.crop);
+  property.photos=property.photos.filter(p=>p.id!=='original');
+  assert.equal(image().photoId,property.briefPhotoId);
+});
+
 test('approved positions and every room, group, day and payment follow the current job', () => {
   const a=group('wood','Wall lining',8,200), b=group('rail','Rail',.8,40);
   const {sheet,property,rest}=sample([a,b]), t=contents(sheet);
