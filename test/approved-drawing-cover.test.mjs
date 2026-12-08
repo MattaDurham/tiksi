@@ -10,7 +10,7 @@ registerHooks({resolve(spec, ctx, next) {
 }});
 globalThis.indexedDB = {open(){throw Error('No IndexedDB in this test');}};
 globalThis.location ||= {hash:''};
-const { approvedCover } = await import('../js/approved-drawing-cover.js');
+const { approvedCover, addApprovedRoomPricing } = await import('../js/approved-drawing-cover.js');
 const { normalizeFabricationMarks } = await import('../js/fabrication-viewport.js');
 const { emptyWorkspace, ws, propertyTemplate } = await import('../js/store.js');
 const { jobAmounts } = await import('../js/job.js');
@@ -172,4 +172,21 @@ test('the cover index keeps the full index directly linked and maps fabrication 
     page=end+1;
   }
   assert.equal(page,112);
+});
+
+test('a summary can move room pricing to a separate schedule and omit payments', () => {
+  const {property,job,template,rooms}=sample([group('rail','Rail',2,60)]);
+  Object.assign(template.cover,{roomPricingSheet:'A-102',paymentSchedule:false,discountedLaborColumns:true,
+    scopeSummaryBySelection:{rail:'Refresh the main level.'},
+    secondaryPhotoBySelection:{rail:{photoId:'second',caption:'Second model view'}}});
+  property.photos.push({id:'second',mime:'image/jpeg'});
+  const schedule={id:'schedule',number:'A-102',title:'Room pricing and schedule',viewports:[{id:'schedule-heading'}]};
+  addApprovedRoomPricing(schedule,job,rooms,template.cover,[]);
+  const cover=approvedCover(property,job,template,rooms,[],[schedule]);
+  assert.equal(cover.viewports.filter(v=>v.kind==='image').length,2);
+  assert.doesNotMatch(contents(cover),/PAYMENT SCHEDULE|deposit on signing|Selected projects by room/i);
+  assert.match(contents(cover),/Refresh the main level/);
+  assert.match(contents(schedule),/SELECTED PROJECTS BY ROOM/);
+  assert.match(contents(schedule),/Discounted labor/);
+  assert.equal(cover.viewports.find(v=>v.title==='Schedule reference').targetViewportId,'schedule-heading');
 });
