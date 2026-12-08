@@ -101,6 +101,23 @@ test('standard-specific rendering colors are data-only six-digit hex fills', () 
   assert.deepEqual(out.map(m=>m.color),['#e2e6e7','light']);
 });
 
+test('optional cover columns show discounted group amounts that add to the combined amount', () => {
+  const {property, job, template, rooms}=sample([group('a','First',.0402,30),group('b','Second',.0402,70)]);
+  template.cover.discountedLaborColumns=true;
+  const sheet=approvedCover(property,job,template,rooms);
+  const values = title => sheet.viewports.filter(v=>v.title===title).map(v=>v.text);
+  assert.deepEqual(values('Discounted labor'), ['$1.01','$1.00','$1.01','$1.00']);
+  assert.deepEqual(values('Combined discounted labor'), ['$2.01','$2.01']);
+  const bands=sheet.viewports.find(v=>v.id==='approved-cover-room-bands').marks;
+  assert.ok(['#e0ebe3','#e0e9f1','#c6dcd2'].every(color=>bands.some(m=>m.color===color)));
+});
+
+test('a fabrication component can target a named drawing detail', () => {
+  const mark={kind:'rect',x:12,y:9,w:80,h:32,color:'cut',targetViewportId:'detail-cap',label:'Cap board'};
+  assert.deepEqual(normalizeFabricationMarks([mark]),[mark]);
+  assert.ok(!normalizeFabricationMarks([{...mark,targetViewportId:'<invalid>'}])[0].targetViewportId);
+});
+
 test('a scope edited after layout approval immediately replaces the printed project wording', () => {
   const g=group('wall','Lining',3,25);
   const {property,job,template,rooms,rest}=sample([g]);

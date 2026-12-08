@@ -177,7 +177,8 @@ function titleBlock(prop, set, sheet, paper, opts) {
   const title = wrapText(sheet.title, 9, Wd - 2 * pad);
   if (title.length > 2 || title.some(line => textWidth(line, 9) > Wd - 2 * pad)) opts.problem?.('Shorten the sheet title to fit the title block.');
   title.slice(0, 2).forEach((l, i) => out.push(text(X + pad, by + 24 + i * 11, l, { size: 9, weight: 700 })));
-  out.push(text(X + pad, by + 56, 'DATE  ' + (opts.date || ''), { size: 6 }), text(X + pad, by + 66, 'REVISION  ' + (opts.draft ? 'DRAFT' : opts.working ? 'WORKING' : rev ? rev.n : '-'), { size: 6 }));
+  out.push(text(X + pad, by + 55, 'DATE  ' + (opts.date || ''), { size: 6 }),
+    text(X + pad, by + 69, 'REVISION  ' + (opts.draft ? 'DRAFT' : opts.working ? 'WORKING' : rev ? rev.n : '-'), { size: 9.5, weight: 700 }));
   out.push(text(X + Wd - pad, by + 82, sheet.number, { size: 24, weight: 700, anchor: 'end' }));
   out.push(text(X + pad, by + 82, 'SHEET ' + (opts.index + 1) + ' OF ' + opts.count, { size: 6, fill: '#444' }));
   return out.join('');
@@ -247,14 +248,15 @@ export function sheetSvg(prop, set, sheet, images, opts = {}) {
       if (problem) body += text(4, vh - 5, problem, { size: 6, fill: '#a33' });
     }
     const editing = opts.screen && !opts.working;
-    const sel = editing && opts.selectedId === v.id;
+    const sel = opts.screen && opts.selectedId === v.id;
     const hitRect = (stroke, width, dash) => `<rect class="dc-vp-hit" data-vp="${esc(v.id)}" x="0" y="0" width="${n2(vw)}" height="${n2(vh)}" fill="transparent" stroke="${stroke}" stroke-width="${width}" ${dash ? 'stroke-dasharray="3 3"' : ''}/>`;
     parts.push(`<g data-vp-group="${esc(v.id)}" transform="translate(${n2(v.x * PT)} ${n2(v.y * PT)})">
       <clipPath id="${clip}"><rect x="0" y="0" width="${n2(vw)}" height="${n2(vh)}"/></clipPath>
-      <g clip-path="url(#${clip})">${body}</g>${label(v)}${editing && !sel ? hitRect('rgba(0,0,0,0.12)', 0.6, true) : ''}</g>`);
+      <g clip-path="url(#${clip})">${body}</g>${label(v)}${editing && !sel ? hitRect('rgba(0,0,0,0.12)', 0.6, true) : ''}
+      ${opts.screen && opts.working && v.kind !== 'fabrication' ? `<rect data-vp="${esc(v.id)}" role="button" tabindex="0" aria-label="Show details for ${esc(v.title)}" width="${n2(vw)}" height="${n2(vh)}" fill="transparent" stroke="${sel ? '#327366' : 'none'}" cursor="pointer"/>` : ''}</g>`);
     // The selected view's frame and corner handle go on top of every other view, so a view
     // overlapping it never hides the handle.
-    if (sel) {
+    if (sel && editing) {
       const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(edge => {
         const x = edge.includes('w') ? 0 : edge.includes('e') ? vw : vw / 2;
         const y = edge.includes('n') ? 0 : edge.includes('s') ? vh : vh / 2;
