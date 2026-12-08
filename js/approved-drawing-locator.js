@@ -129,7 +129,7 @@ function calendarViewport(rows, job, config, box) {
 }
 
 // A partial selection colors just the current room polygons on the approved underlay.
-function selectedRoomFills(property, plan, rows) {
+function selectedRoomFills(property, plan, rows, id = 'approved-locator-selected-rooms') {
   if (!plan.center || !plan.scale) return null;
   const marks = [], scale = 72 / (.0254 * plan.scale);
   for (const row of rows) {
@@ -142,7 +142,7 @@ function selectedRoomFills(property, plan, rows) {
         points:points.map(([px,py]) => [px-x,py-y])});
     }
   }
-  return marks.length ? newViewport('fabrication',plan,{id:'approved-locator-selected-rooms',title:'Selected room colors',showTitle:false,marks}) : null;
+  return marks.length ? newViewport('fabrication',plan,{id,title:'Selected room colors',showTitle:false,marks}) : null;
 }
 
 function label(id, value, x, y, w, h, fontSize = 10) {
@@ -178,7 +178,7 @@ export function approvedRoomScheduleSheet(property, job, template, allModelSheet
   const map = {...original,id:'approved-timing-map',x:.86,y:5.43,w:4.07,h:4.33,scale:162,
     layers:{...original.layers,numbers:false}};
   const viewports=[...source.viewports, label('approved-timing-heading','ROOM TIMING MAP',.86,5.09,4.02,.3,10.25),
-    selectedRoomFills(property,map,rows),map].filter(Boolean);
+    selectedRoomFills(property,map,rows,'approved-timing-map-room-colors'),map].filter(Boolean);
   const factor = original.scale / map.scale;
   for (const row of rows) {
     const key=locator.viewports.find(v=>v.id===row.keyViewportId);
