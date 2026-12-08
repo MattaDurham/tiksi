@@ -49,6 +49,10 @@ function sourceCitation(value) {
 export function proposalChangeContent(property, job) {
   property ||= { name: job?.root.name || 'Project' };
   const snapshot = job ? proposalSnapshot(property, job, { date: isoToday(), products: ws.data.products || [] }) : null;
+  return changeContentForSnapshot(property, snapshot);
+}
+
+export function changeContentForSnapshot(property, snapshot) {
   const baseline = resolveProposalBaseline(property);
   const priorLabel = baseline?.kind === 'sent' ? 'Last proposal sent' : 'Previous saved issue';
   const prior = baseline ? join(priorLabel, baseline.label, dated(baseline.date)) : '';
@@ -167,13 +171,17 @@ const css = `
   }
 `;
 
-export function proposalChangeDocument(content, { print = false, appendix = false } = {}) {
+export function proposalChangeDocument(content, { print = false, appendix = false, interactive = false, written = '' } = {}) {
   const esc = escapeHtml;
-  const sections = content.sections.map(group => {
+  const sections = content.sections.map((group,si) => {
     const narrative = group.headers.includes('Why it changed') || group.headers.includes('Record');
     const table = `<table class="${narrative ? '' : 'pc-numbers'}"><colgroup>${group.widths.map(w => `<col style="width:${w * 100}%">`).join('')}</colgroup>
       <thead><tr>${group.headers.map(h => '<th scope="col">' + esc(h) + '</th>').join('')}</tr></thead>
-      <tbody>${group.rows.map((row, i) => `<tr${i === 0 && group.title === 'Price comparison' ? ' class="pc-total"' : ''}><th scope="row">${esc(row[0])}</th>${row.slice(1).map(value => '<td>' + esc(value) + '</td>').join('')}</tr>`).join('')}</tbody></table>`;
+      <tbody>${group.rows.map((row, i) => {
+        const key = 'row/'+si+'/'+i;
+        const name = interactive ? '<button type="button" class="pr-link" data-review-key="'+key+'">'+esc(row[0])+'</button>' : esc(row[0]);
+        return `<tr${interactive ? ' data-review-row="'+key+'"' : ''}${i === 0 && group.title === 'Price comparison' ? ' class="pc-total"' : ''}><th scope="row">${name}</th>${row.slice(1).map(value => '<td>' + esc(value) + '</td>').join('')}</tr>`;
+      }).join('')}</tbody></table>`;
     const note = group.note ? '<p class="pc-note">' + esc(group.note) + '</p>' : '';
     return group.detail && !print
       ? '<details><summary>' + esc(group.title) + '</summary>' + table + note + '</details>'
@@ -183,5 +191,5 @@ export function proposalChangeDocument(content, { print = false, appendix = fals
   return { css, html: `<article class="pc-document${appendix ? ' pc-appendix' : ''}"><p class="pc-property">${esc(content.property)}</p>
     <h1>Proposal change log</h1>${content.prior ? '<p class="pc-source">' + esc(content.prior) + '</p>' : ''}
     <p class="pc-source">${esc(content.current)}</p>${content.summary ? '<p class="pc-lede">' + esc(content.summary) + '</p>' : ''}
-    ${notes}${sections.join('')}</article>` };
+    ${notes}${sections[0] || ''}${written}${sections.slice(1).join('')}</article>` };
 }

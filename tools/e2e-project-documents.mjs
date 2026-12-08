@@ -184,6 +184,36 @@ try {
     documentId:saved.documentId, pdfHash:saved.hash,
     retainedScope:{excludedProjectIds:['shelf'],sentTotal:127.25,excludedTotal:10,earlierTotal:117.25}},
     'the saved drawing reopens with the sent baseline and the agreed scope credit');
+  await page.evaluate(async () => {
+    const { activeProperty, touch } = await import('/js/store.js');
+    const p = activeProperty(), revisions = p.docSets.find(set => set.id === 'working-' + p.id).revisions;
+    const sources = revisions.map((r, i) => ({
+      documentId:r.documentId, pdfHash:r.pdfHash, date:i ? '2026-02-20' : '2026-02-19', label:'Issue '+r.n,
+      clauses:[{heading:'Specification',text:i ? 'Fit the wider cap.' : 'Fit the narrow cap.',page:1}],
+      pages:r.sheets.map((s,j) => ({sheet:s.number,title:s.title,imprint:'Issue '+r.n,
+        text:i && j===1 ? 'A shelf cut from maple.' : 'Shelf specification.'}))
+    }));
+    p.proposalReviews = [{id:'shelves',sources,topics:[{id:'cap',group:'Scope',title:'Shelf cap',
+      before:'Narrow cap',after:'Wider cap',why:'The shelf width changed.',refs:[[1],[2]]}]}];
+    touch();
+    await (await import('/js/disk-workspace.js')).diskWorkspace.sync();
+  });
+  await page.goto(origin + '/#/documents?job&doc=changes');
+  await page.reload();
+  const reviewSide = page.locator('[data-review-side]');
+  await page.locator('.pc-document [data-review-key="topic/cap"]').click();
+  assert.match(await reviewSide.innerText(), /Narrow cap/);
+  assert.match(await reviewSide.innerText(), /Wider cap/);
+  await reviewSide.locator('[data-review-back]').click();
+  await reviewSide.locator('[data-review-search]').fill('maple');
+  await reviewSide.locator('[data-review-key="sheet/1/2"]').click();
+  assert.match(await reviewSide.innerText(), /A shelf cut from maple/);
+  await reviewSide.getByRole('link',{name:'Open original PDF at page 2'}).click();
+  await page.locator('[data-index="1"][aria-current="page"]').waitFor();
+  await page.goBack();
+  await page.locator('.pc-document [data-review-key="row/0/0"]').click();
+  assert.match(await reviewSide.innerText(), /\$117\.25/);
+  assert.match(await reviewSide.innerText(), /\$249\.50/);
   await page.goto(origin + '/#/documents?file=' + encodeURIComponent(basis.documentId));
   await page.locator('[data-sent-date]').fill('2026-02-12');
   await page.locator('[data-mark-sent]').click();

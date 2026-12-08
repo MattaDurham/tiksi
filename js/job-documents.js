@@ -19,6 +19,7 @@ import { trimStyle } from './trims.js';
 import { shoppingDocument, shoppingRows } from './shopping-document.js';
 import { stockCutDocument } from './stock-cut-document.js';
 import { proposalChangeContent, proposalChangeDocument } from './proposal-change-document.js';
+import { issuedReview, writtenComparison, mountReviewPanel } from './proposal-review.js';
 import { resolveProposalBaseline } from './proposal-changes.js';
 import { safeUrl } from './material-identity.js';
 import { scopeTakeoffDocument, missingProductNotice } from './scope-takeoff-document.js';
@@ -40,6 +41,7 @@ export const PROPOSAL_DEFAULTS = Object.freeze({
   excluded: 'Wall repair or painting beyond the trim, moving furniture, and conditions hidden behind finished surfaces.',
 });
 let el = null, off = null, timer = null, docId = 'summary';
+const reviewState = {};
 
 export function mount(root) {
   el = root;
@@ -56,7 +58,11 @@ function currentSelection() {
   return selectedDocumentJobs(propertyProjects(), activeProperty()?.programStart || ws.data.settings.programStart || isoToday());
 }
 function docHtml(selection, prop, options) {
-  if (docId === 'changes') return proposalChangeDocument(proposalChangeContent(prop, selection), options);
+  if (docId === 'changes') {
+    const content = proposalChangeContent(prop, selection), review = issuedReview(prop);
+    const written = writtenComparison(review, prop, content, !!options?.print);
+    return { ...proposalChangeDocument(content, { ...options, interactive: !options?.print, written }), content, review };
+  }
   if (docId === 'proposal') {
     const proposal = proposalHtml(selection, prop);
     if (!prop) return proposal;
@@ -109,6 +115,11 @@ function comparisonSource(property) {
 
 function render() {
   if (!el) return;
+  const previous = docId === 'changes' && el.querySelector('.jd-comparison');
+  const keepPlace = previous && previous.dataset.reviewProperty === activeProperty()?.id;
+  const scroll = keepPlace && [previous.querySelector('.jd-paper').scrollTop, previous.querySelector('.jd-side').scrollTop];
+  const search = keepPlace && document.activeElement?.matches('[data-review-search]') ? document.activeElement.selectionStart : null;
+  const folded = keepPlace && new Map([...previous.querySelectorAll('.pc-document details, .pr-detail details')].map(d => [d.querySelector('summary')?.textContent, d.open]));
   const selected = currentSelection();
   if (!selected && docId !== 'changes') {
     el.innerHTML = '<div class="empty-state"><b>No projects selected</b><p>Choose the projects to include in Estimate or Schedule.</p><a href="#/estimate?program">Open Estimate</a><a href="#/documents?job&amp;doc=changes">Open change log</a></div>';
@@ -117,21 +128,34 @@ function render() {
   const root = selected?.groups.length === 1 ? selected.root : null;
   const B = ws.data.settings.business || {}, T = root ? termsOf(root) : PROPOSAL_DEFAULTS;
   const f = (scope, key, label, value, type = 'text') => `<label class="jd-f"><span>${esc(label)}</span>${type === 'textarea' ? `<textarea rows="3" data-${scope}="${key}">${esc(value || '')}</textarea>` : `<input type="${type}" data-${scope}="${key}" value="${esc(value ?? '')}">`}</label>`;
-  el.innerHTML = `<div class="jd">
+  el.innerHTML = `<div class="jd${docId === 'changes' ? ' jd-comparison' : ''}" data-review-property="${esc(activeProperty()?.id || '')}">
     <nav class="jd-list" aria-label="Project documents">
       <div class="jd-selection"><div class="gl">Current selection</div>
         <ul>${selectionList(selected)}</ul></div>
       ${DOCS.map(([id, title, what]) => `<button type="button" class="jd-doc ${id === docId ? 'here' : ''}" data-doc="${id}"><b>${esc(title)}</b><span>${esc(what)}</span></button>`).join('')}
       <a class="jd-doc" href="#/estimate?program"><b>Open Estimate</b><span>Change project selection</span></a>
     </nav>
-    <main class="jd-stage"><div class="jd-bar"><b>${esc(DOCS.find(d => d[0] === docId)[1])}</b><span class="sp"></span><button class="btn primary small" data-print>${icon('print')}PRINT OR SAVE PDF</button></div><div class="jd-paper" id="jd-paper"></div></main>
-    <aside class="jd-side" aria-label="${docId === 'changes' ? 'Comparison source' : 'Document details'}">
-      ${docId === 'changes' ? comparisonSource(activeProperty()) : `
+    <main class="jd-stage"><div class="jd-bar"><b>${esc(DOCS.find(d => d[0] === docId)[1])}</b><span class="sp"></span>${docId === 'changes' ? '<button type="button" class="btn small pr-mobile" data-review-show>Explore comparison</button>' : ''}<button class="btn primary small" data-print>${icon('print')}PRINT OR SAVE PDF</button></div><div class="jd-paper" id="jd-paper"></div></main>
+    <aside class="jd-side" ${docId === 'changes' ? 'data-review-side' : ''} aria-label="${docId === 'changes' ? 'Explore comparison' : 'Document details'}">
+      ${docId === 'changes' ? '<button type="button" class="btn small pr-mobile" data-review-hide>Return to change log</button><div data-review-host></div><div class="pr-basis">'+comparisonSource(activeProperty())+'</div>' : `
       <div class="gl">Your business</div>${f('biz', 'name', 'Name', B.name)}${f('biz', 'address', 'Address', B.address)}${f('biz', 'phone', 'Phone', B.phone)}${f('biz', 'email', 'Email', B.email, 'email')}${f('biz', 'license', 'License number', B.license)}
       ${root ? `<div class="gl">The proposal</div>${f('prop', 'client', 'Client', T.client)}${f('prop', 'deposit', 'Deposit %', Math.round(T.deposit * 100), 'number')}${f('prop', 'validDays', 'Good for, days', T.validDays, 'number')}
       ${f('prop', 'included', 'Included', T.included, 'textarea')}${f('prop', 'excluded', 'Not included', T.excluded, 'textarea')}` : ''}`}
     </aside></div>`;
   paper();
+  if (keepPlace) {
+    el.querySelectorAll('.pc-document details, .pr-detail details').forEach(d => {
+      const key = d.querySelector('summary')?.textContent;
+      if (folded.has(key)) d.open = folded.get(key);
+    });
+    if (search !== null) {
+      const input = el.querySelector('[data-review-search]');
+      input?.focus({preventScroll:true});
+      input?.setSelectionRange(search,search);
+    }
+    el.querySelector('.jd-paper').scrollTop = scroll[0];
+    el.querySelector('.jd-side').scrollTop = scroll[1];
+  }
   el.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { docId = b.dataset.doc; history.replaceState(null, '', '#/documents?job&doc=' + docId); render(); });
   el.querySelector('[data-print]').onclick = () => { const chosen = currentSelection(); if (!chosen && docId !== 'changes') return render(); const d = docHtml(chosen, activeProperty(), { print: true }); printSheet(`<style>${d.css || ''}</style>${d.html}`); };
   el.querySelectorAll('[data-biz]').forEach(i => i.onchange = () => { ws.data.settings.business = { ...(ws.data.settings.business || {}), [i.dataset.biz]: i.value.trim() }; touch(); paper(); });
@@ -150,7 +174,11 @@ function paper() {
   if (!box) return;
   if (!selected && docId !== 'changes') { render(); return; }
   el.querySelector('.jd-selection ul').innerHTML = selectionList(selected);
-  try { const d = docHtml(selected, activeProperty()); box.innerHTML = `<style>${(d.css || '').replace(/@page[^{]*\{[^}]*(\{[^}]*\}[^}]*)*\}/g, '')}</style>${d.html}`; }
+  try {
+    const property = activeProperty(), d = docHtml(selected, property);
+    box.innerHTML = `<style>${(d.css || '').replace(/@page[^{]*\{[^}]*(\{[^}]*\}[^}]*)*\}/g, '')}</style>${d.html}`;
+    if (d.content && property) mountReviewPanel(el.querySelector('.jd'), property, d.content, d.review, reviewState);
+  }
   catch (e) { console.error(e); box.innerHTML = `<p class="note" role="alert">This document could not be written (${esc(e.message)}).</p>`; }
 }
 
