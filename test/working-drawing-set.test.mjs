@@ -79,7 +79,20 @@ test('the approved drawing provenance and its full dated review reopen with the 
   prop.proposalReviews=[{sources:sources.slice(0,2),currentEdition:sources[2],topics:[]}];
   const report=issuedReview(prop);
   assert.equal(report.currentEdition.documentId,'pdf-c');
-  assert.match(writtenComparison(report,prop,{}),/Open saved PDF/);
+  const screen=writtenComparison(report,prop,{});
+  assert.match(screen,/Open saved PDF/);
+  assert.ok(screen.indexOf('data-review-key="source/2"') < screen.indexOf('data-review-key="source/1"'));
+  report.topics=[{id:'frame',group:'Framing',title:'Frame',before:'Original frame',after:'Revised frame',
+    why:'One more side',refs:[[1],[1]]}];
+  report.currentEdition.pages.push({sheet:'A-104',title:'Revised frame',text:'Current frame detail'});
+  report.currentEdition.topicPages={frame:[2,999]};
+  report.currentEdition.clauses=[{heading:'Frame scope',text:'Current frame detail',page:2}];
+  const print=writtenComparison(report,prop,{},true);
+  assert.match(print,/Edition c · A-104/);
+  assert.match(print,/Current frame detail/);
+  assert.doesNotMatch(print,/undefined/);
+  report.currentEdition.topicPages={frame:[999]};
+  assert.match(writtenComparison(report,prop,{},true),/Edition b · G-001/);
   prop.proposalReviews[0].currentEdition={...sources[2],pdfHash:'d'.repeat(64)};
   assert.equal(issuedReview(prop).currentEdition,null);
 });
