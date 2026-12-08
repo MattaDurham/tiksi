@@ -34,17 +34,28 @@ function sheetLinks(review, side, refs) {
   return '<div class="pr-refs">'+refs.filter(n => pages[n-1]).map(n => btn(sheetKey(side,n),pages[n-1].sheet+' · p. '+n)).join(' ')+'</div>';
 }
 
+function topicSources(review, topic) {
+  const current = review.currentEdition;
+  const refs = current?.topicPages?.[topic.id];
+  const currentPages = Array.isArray(refs) ? refs.filter(n => Number.isInteger(n) && current.pages[n-1]) : [];
+  return [
+    {source:review.sources[0],side:0,refs:topic.refs[0],text:topic.before},
+    currentPages.length ? {source:current,side:2,refs:currentPages,text:topic.after} :
+      {source:review.sources[1],side:1,refs:topic.refs[1],text:topic.after}
+  ];
+}
+
 export function writtenComparison(review, property, content, print = false) {
   if (!review) return '';
-  const [before,after] = review.sources;
+  const before = review.sources[0], after = review.currentEdition || review.sources[1];
   const revision = (property.docSets || []).flatMap(s => s.revisions || []).find(r => r.documentId === after.documentId);
   const changed = !content.snapshot || content.baseline?.pdfHash !== before.pdfHash || !revision?.proposalSnapshot ||
     ['amounts','projects','rooms','tasks','products','schedule'].some(k => !sameJson(content.snapshot[k],revision.proposalSnapshot[k]));
   const line = (s,i) => print ? esc(s.label) : btn('source/'+i, dateOf(s)+' · '+s.label);
-  let html = '<section class="pc-written"><h2>Issued scope comparison</h2><p class="pc-source">'+line(before,0)+' &nbsp; '+line(after,1)+'</p>';
+  let html = '<section class="pc-written"><h2>Issued scope comparison</h2><p class="pc-source">'+line(before,0)+' &nbsp; '+line(after,review.currentEdition ? 2 : 1)+'</p>';
   if (review.currentEdition) {
-    const edition = review.currentEdition;
-    html += '<p>Latest drawings · '+line(edition,2)+(print ? '' : ' &nbsp; <a class="pr-original" href="'+original(property,edition)+'">Open saved PDF</a>')+'</p>';
+    if (!print) html += '<p><a class="pr-original" href="'+original(property,after)+'">Open saved PDF</a></p>';
+    html += '<details><summary>Earlier drawing issue</summary><p>'+line(review.sources[1],1)+'</p></details>';
   }
   const reader = safeUrl(review.readerUrl);
   if (reader && !print) html += '<p><a class="pr-original" href="'+esc(reader)+'" target="_blank" rel="noopener noreferrer">Open comparison in Reader</a></p>';
@@ -53,12 +64,12 @@ export function writtenComparison(review, property, content, print = false) {
     html += '<h3>'+esc(title)+'</h3>';
     for (const t of review.topics.filter(t => t.group === title)) {
       if (print) html += '<section><h4>'+esc(t.title)+'</h4><table><thead><tr><th>'+esc(dateOf(before))+'</th><th>'+esc(dateOf(after))+'</th></tr></thead><tbody><tr><td>'+
-        esc(t.before)+'</td><td>'+esc(t.after)+'</td></tr></tbody></table><p>'+esc(t.why)+'</p><p class="pc-note">'+review.sources.map((s,i) =>
-          esc(dateOf(s)+' · '+t.refs[i].map(n=>s.pages[n-1]?.sheet).filter(Boolean).join(', '))).join(' / ')+'</p></section>';
+        esc(t.before)+'</td><td>'+esc(t.after)+'</td></tr></tbody></table><p>'+esc(t.why)+'</p><p class="pc-note">'+topicSources(review,t).map(({source,refs}) =>
+          esc(source.label+' · '+refs.map(n=>source.pages[n-1]?.sheet).filter(Boolean).join(', '))).join(' / ')+'</p></section>';
       else html += '<div class="pc-review-topic">'+btn('topic/'+t.id,t.title)+'<p>'+esc(t.why)+'</p></div>';
     }
   }
-  if (print) for (const source of review.sources) {
+  if (print) for (const source of [before,after]) {
     html += '<h3>'+esc(dateOf(source)+' · '+source.label)+'</h3>'+source.clauses.map(c =>
       '<h4>'+esc(c.heading)+'</h4><p>'+esc(c.text)+'</p><small>'+esc(source.pages[c.page-1].sheet)+' · p. '+c.page+'</small>').join('');
   }
@@ -92,9 +103,13 @@ function detail(entry, review, property, content) {
   }
   if (entry.kind === 'topic') {
     const t = entry.topic;
-    return '<p class="pr-meta">'+esc(t.group)+'</p><h3>'+esc(t.title)+'</h3>'+review.sources.map((s,i) =>
-      '<details open class="pr-block"><summary>'+esc(dateOf(s))+'</summary><p>'+esc(i ? t.after : t.before)+'</p>'+
-      sheetLinks(review,i,t.refs[i])+'</details>').join('')+'<h4>What changed and why</h4><p>'+esc(t.why)+'</p>';
+    const pair = topicSources(review,t);
+    let html = '<p class="pr-meta">'+esc(t.group)+'</p><h3>'+esc(t.title)+'</h3>'+pair.map(({source,side,refs,text}) =>
+      '<details open class="pr-block"><summary>'+esc(dateOf(source)+' · '+source.label)+'</summary><p>'+esc(text)+'</p>'+
+      sheetLinks(review,side,refs)+'</details>').join('')+'<h4>What changed and why</h4><p>'+esc(t.why)+'</p>';
+    if (pair[1].side === 2 && t.refs[1].length) html += '<details class="pr-block"><summary>Earlier drawing issue · '+esc(review.sources[1].label)+'</summary>'+
+      sheetLinks(review,1,t.refs[1])+'</details>';
+    return html;
   }
   const s = editions(review)[entry.side];
   if (entry.kind === 'source') return '<p class="pr-meta">'+esc(dateOf(s))+'</p><h3>'+esc(s.label)+'</h3>'+
