@@ -20,6 +20,8 @@ const { sheetSvg } = await import('../js/sheet-compose.js');
 const { selectedDocumentJobs } = await import('../js/document-selection.js');
 const { bindComparisonNotes } = await import('../js/proposal-changes.js');
 const { proposalChangeContent, proposalChangeDocument } = await import('../js/proposal-change-document.js');
+const { issuedReview, writtenComparison } = await import('../js/proposal-review.js');
+const { normalizeSet } = await import('../js/doc-sets.js');
 
 function example() {
   const data = emptyWorkspace(), prop = propertyTemplate('Test house');
@@ -40,6 +42,47 @@ function example() {
   return { data, prop, rail, panel, a, b, other };
 }
 const sheetText = s => s.viewports.map(v => v.text || '').join('\n');
+
+test('an approved source keeps the working cover and index connected as selected rooms change', () => {
+  const {data, prop, a} = example();
+  ws.data = data; useJobRules();
+  const template = {id:'approved',name:'Approved layout',paper:'tabloid',orientation:'landscape',
+    titleBlock:{drawnBy:'Design office'},sheets:[{id:'old-cover',number:'G-001',title:'Project summary',viewports:[]}],revisions:[]};
+  prop.docSets = [template];
+  prop.workingDrawingFormat = {version:1,templateSetId:template.id,name:'Interior finish drawings'};
+  const set = workingDrawingSet(prop,null,data);
+  assert.equal(set.name,'Interior finish drawings');
+  assert.equal(set.titleBlock.drawnBy,'Design office');
+  assert.equal(set.sheets[0].number,'G-001');
+  const index = set.sheets.find(s=>s.number==='G-004');
+  assert.ok(index.viewports.some(v=>v.targetViewportId===set.sheets[0].viewports[0].id));
+  assert.ok(sheetText(set.sheets[0]).includes(set.selectionPriceLabel));
+  a.selected=false;
+  const revised=workingDrawingSet(prop,null,data);
+  assert.notEqual(revised.selectionPriceLabel,set.selectionPriceLabel);
+  assert.ok(sheetText(revised.sheets[0]).includes(revised.selectionPriceLabel));
+  assert.equal(prop.docSets[0].sheets[0].viewports.length,0);
+  prop.docSets=[];
+  assert.ok(workingDrawingSet(prop,null,data).issueWarnings.some(w=>w.includes('approved layout')));
+});
+
+test('the approved drawing provenance and its full dated review reopen with the saved PDF', () => {
+  const {prop}=example();
+  const sources=['a','b','c'].map(k=>({documentId:'pdf-'+k,pdfHash:k.repeat(64),date:'2026-06-12',label:'Edition '+k,
+    clauses:[],pages:[{sheet:'G-001',title:'Work',text:'Work'}]}));
+  const approvedLayout={id:'layout',documentId:'pdf-a',pdfHash:sources[0].pdfHash,revision:1,title:'Workbench'};
+  const saved = normalizeSet({sheets:[],revisions:sources.map((s,i)=>({...s,n:i+1,
+    ...(i===2 ? {approvedLayout} : {}),sheets:[{id:'cover',number:'G-001',title:'Approved cover'}]}))});
+  assert.deepEqual(saved.revisions[2].approvedLayout,approvedLayout);
+  assert.equal(saved.revisions[2].sheets[0].title,'Approved cover');
+  prop.docSets=[saved];prop.photos=sources.map(s=>({id:s.documentId,mime:'application/pdf'}));
+  prop.proposalReviews=[{sources:sources.slice(0,2),currentEdition:sources[2],topics:[]}];
+  const report=issuedReview(prop);
+  assert.equal(report.currentEdition.documentId,'pdf-c');
+  assert.match(writtenComparison(report,prop,{}),/Open saved PDF/);
+  prop.proposalReviews[0].currentEdition={...sources[2],pdfHash:'d'.repeat(64)};
+  assert.equal(issuedReview(prop).currentEdition,null);
+});
 
 test('an agreed omission compares the remaining historical work on screen, in print and on the saved drawing', () => {
   const {data, prop} = example();

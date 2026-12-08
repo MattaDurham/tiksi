@@ -574,7 +574,7 @@ function renderKey(v, px, py, geo = geometryKey()) {
   const base = { kind: v.kind, w: v.w, h: v.h, style: v.style, px, py, crop: v.crop };
   if (v.kind === 'image') return JSON.stringify({ ...base, photoId: v.photoId, page: v.page });
   const params = v.kind === 'plan' ? { levelId: v.levelId, cut: v.cut, center: v.center, scale: v.scale, model: v.layers.model }
-    : v.kind === 'view3d' ? { camera: v.camera, cut: v.cut } : { line: v.line, flip: v.flip, center: v.center, scale: v.scale,
+    : v.kind === 'view3d' ? { camera: v.camera, cut: v.cut, cutawayScope: v.cutawayScope } : { line: v.line, flip: v.flip, center: v.center, scale: v.scale,
       clip: v.clip, depth: v.depth, limitToLine: v.limitToLine };
   const tags = tagSignature(prop, v);
   return geo + ':' + hash(tags) + JSON.stringify({ ...base, ...params });
@@ -1312,7 +1312,8 @@ async function exportPdf(saveToProject) {
       const note = fromSelection ? [set.selectionLabel, set.selectionPriceLabel].filter(Boolean).join(' · ').slice(0, 300) : set.issueNote || 'Issued';
       const rev = { n, date, note, documentId: '', sourceHash,
         ...(sourceRevision >= 0 ? { sourceRevision } : {}),
-        sheets: set.sheets.map(sh => ({ id: sh.id, number: sh.number })),
+        sheets: set.sheets.map(sh => ({ id: sh.id, number: sh.number, title: sh.title })),
+        ...(set.approvedLayout ? { approvedLayout: structuredClone(set.approvedLayout) } : {}),
         openingMarks: Object.fromEntries(openingSchedule(drawing.property).map(r => [r.id, r.number])) };
       set.revisions.push(rev);
       const findings = drawingProblems(drawing);
@@ -1336,7 +1337,8 @@ async function exportPdf(saveToProject) {
       }
       staged = await stageDocument(new File([bytes], name, { type: 'application/pdf' }));
       if (fromSelection) {
-        staged.documentLabel = [set.selectionLabel, set.selectionPriceLabel, 'Rev ' + n].filter(Boolean).join(' · ');
+        staged.documentLabel = (set.approvedLayout ? [date, 'Drawing issue', 'Rev ' + n, set.approvedLayout.title]
+          : [set.selectionLabel, set.selectionPriceLabel, 'Rev ' + n]).filter(Boolean).join(' · ');
         staged.documentDate = date;
       }
       staged.notes = 'Drawing set "' + set.name + '", revision ' + n + ', issued ' + date + ' (' + set.sheets.length + ' sheets). ' + rev.note;

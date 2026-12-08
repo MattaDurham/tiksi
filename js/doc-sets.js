@@ -151,6 +151,17 @@ export function normalizeViewport(v) {
     const c = v.camera && typeof v.camera === 'object' ? v.camera : {};
     const position = vec(c.position, 3) || [8, 6, 8], target = vec(c.target, 3) || [0, 1, 0];
     out.camera = { position, target, fov: fin(c.fov) ? clamp(num(c.fov), 10, 110) : 50, ...(c.parallel === true ? { parallel: true } : {}) };
+    if (v.cutawayScope && ID_RE.test(v.cutawayScope.roomId || '')) {
+      const s = v.cutawayScope;
+      const walls = (Array.isArray(s.walls) ? s.walls : []).filter(w => w && ID_RE.test(w.id) &&
+        Number.isFinite(w.from) && Number.isFinite(w.to) && w.to > w.from).map(w => ({
+          id:w.id, from:w.from, to:w.to, ...(Number.isFinite(w.low) && w.low > 0 ? { low:w.low } : {}),
+        }));
+      const fixedScans = Object.fromEntries(Object.entries(s.fixedScans || {}).filter(([id,names]) =>
+        ID_RE.test(id) && Array.isArray(names)).map(([id,names]) => [id,names.filter(n => typeof n === 'string' && n.length > 0)]));
+      out.cutawayScope = { roomId:s.roomId, walls, fixedScans, bounds:vec(s.bounds, 4) || [0,0,1,1],
+        scanIds:(Array.isArray(s.scanIds) ? s.scanIds : []).filter(id => typeof id === 'string' && ID_RE.test(id)) };
+    }
     const k = v.cut && typeof v.cut === 'object' ? v.cut : null, n = k && vec(k.normal, 3);
     if (n && Math.hypot(...n) > 1e-6 && fin(k.d)) { const l = Math.hypot(...n); out.cut = { normal: n.map(x => x / l), d: num(k.d) / l }; }
   } else if (v.kind === 'image') {
@@ -218,6 +229,11 @@ export function normalizeSet(s) {
       ...(Number.isSafeInteger(r.sourceRevision) && r.sourceRevision >= 0 ? { sourceRevision: r.sourceRevision } : {}),
       ...(typeof r.sourceHash === 'string' && /^[a-f0-9]{64}$/.test(r.sourceHash) ? { sourceHash: r.sourceHash } : {}),
       ...(typeof r.pdfHash === 'string' && /^[a-f0-9]{64}$/.test(r.pdfHash) ? { pdfHash: r.pdfHash } : {}),
+      ...(r.approvedLayout && ID_RE.test(r.approvedLayout.id || '') && ID_RE.test(r.approvedLayout.documentId || '') &&
+        /^[a-f0-9]{64}$/.test(r.approvedLayout.pdfHash) && Number.isInteger(r.approvedLayout.revision) ? { approvedLayout: {
+          id:r.approvedLayout.id, documentId:r.approvedLayout.documentId, pdfHash:r.approvedLayout.pdfHash,
+          revision:r.approvedLayout.revision, title:str(r.approvedLayout.title).slice(0,120),
+        } } : {}),
       ...(typeof r.issuedAt === 'string' && Number.isFinite(Date.parse(r.issuedAt)) ? { issuedAt: r.issuedAt } : {}),
       ...(r.proposalSnapshot && Number.isInteger(r.proposalSnapshot.version) ? { proposalSnapshot: structuredClone(r.proposalSnapshot) } : {}),
       ...(typeof r.proposalSnapshotHash === 'string' && /^[a-f0-9]{64}$/.test(r.proposalSnapshotHash) ? { proposalSnapshotHash: r.proposalSnapshotHash } : {}),
@@ -229,7 +245,9 @@ export function normalizeSet(s) {
       } } : {}),
       ...(r.openingMarks && typeof r.openingMarks === 'object' ? { openingMarks: Object.fromEntries(Object.entries(r.openingMarks)
         .filter(([id, mark]) => ID_RE.test(id) && typeof mark === 'string' && /^[DW][1-9][0-9]{0,8}$/.test(mark))) } : {}),
-      ...(Array.isArray(r.sheets) ? { sheets: r.sheets.filter(sh => sh && typeof sh.id === 'string').map(sh => ({ id: sh.id, number: str(sh.number) })) } : {}),
+      ...(Array.isArray(r.sheets) ? { sheets: r.sheets.filter(sh => sh && typeof sh.id === 'string').map(sh => ({
+        id: sh.id, number: str(sh.number), ...(typeof sh.title === 'string' ? { title: sh.title.slice(0,120) } : {}),
+      })) } : {}),
     })),
     sheets,
   };
