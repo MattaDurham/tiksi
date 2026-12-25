@@ -3,6 +3,7 @@
 // (point cloud, mesh or Gaussian splat) wrapped in a transform group the inspector edits.
 // Point clouds parse in a Worker created from a Blob URL so the UI never freezes.
 
+import { queueModelImages, resizePicture } from './model-images.js';
 import { setModelXray } from './model-xray.js';
 import * as THREE from 'three';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
@@ -266,7 +267,8 @@ function keepPreparedMesh(id, object) {
   entry.timer = setTimeout(() => { if (preparedMesh === entry) { disposeScanObject(entry.object); preparedMesh = null; } }, 60000);
 }
 
-export async function loadMesh(buffer, e) {
+const displayImages = new WeakMap();
+export async function loadMesh(buffer, e, textureLimit = 0) {
   let obj;
   if (e === 'ply') {
     const geo = new PLYLoader().parse(buffer);
@@ -288,7 +290,14 @@ export async function loadMesh(buffer, e) {
     obj = new OBJLoader().parse(new TextDecoder().decode(buffer));
     obj.traverse(o => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0x9fb3c2, roughness: 0.9 }); });
   } else {
-    obj = (await new GLTFLoader().parseAsync(buffer, '')).scene;
+    let stats;
+    const loader = new GLTFLoader().register(parser => {
+      stats = queueModelImages(parser, textureLimit);
+      return { name: 'TiksiImageQueue' };
+    });
+    obj = (await loader.parseAsync(buffer, '')).scene;
+    if (stats.error) { disposeScanObject(obj); throw stats.error; }
+    if (stats.reduced) displayImages.set(obj, stats);
   }
   // A plan proposed from the scan puts model faces exactly on the scanned surfaces; the
   // scan wins those coplanar fights so the reference reads through instead of speckling.
@@ -325,7 +334,7 @@ async function validateScan(buffer, format, kind, name, hooks) {
     return;
   }
   if (format === 'obj' && /^\s*mtllib\s+/m.test(new TextDecoder().decode(buffer))) throw new Error('OBJ needs its MTL and texture files. Import the complete OBJ ZIP or export GLB.');
-  const obj = await loadMesh(buffer, format);
+  const obj = await loadMesh(buffer, format, hooks?.textureLimit);
   let vertices = 0;
   try {
     obj.traverse(o => {
@@ -374,11 +383,13 @@ async function buildMesh(buffer, e, scan, inner, hooks) {
   hooks && hooks.progress && hooks.progress('Loading ' + scan.name, 0.5);
   let obj;
   if (!hooks?.sourceBuffer && preparedMesh?.id === scan.id) { obj = preparedMesh.object; clearTimeout(preparedMesh.timer); preparedMesh = null; }
-  else obj = await loadMesh(buffer, e);
+  else obj = await loadMesh(buffer, e, hooks?.textureLimit);
   // Before anything reaches the graphics card: the file's own pictures, no larger than this
   // device takes (hooks.textureLimit, from render-quality.js deviceLimits).
-  const limit = hooks && hooks.textureLimit;
-  const shrunk = await capModelTextures(obj, limit);
+  const decoded = displayImages.get(obj);
+  const limit = Math.min(decoded?.limit || Infinity, hooks?.textureLimit || Infinity);
+  const capped = await capModelTextures(obj, limit);
+  const shrunk = capped || decoded?.reduced || 0;
   await applyModelMaterials(scan, obj, hooks?.materials);
   sharpenModelTextures(obj, hooks && hooks.renderer ? Math.min(16, hooks.renderer.capabilities.getMaxAnisotropy()) : 1);
   let count = 0;
@@ -407,13 +418,7 @@ export async function capModelTextures(root, limit) {
     if (!size || t.isCompressedTexture || t.isDataTexture) continue;
     let small = bySource.get(image);
     if (!small) {
-      small = document.createElement('canvas');
-      small.width = size.width; small.height = size.height;
-      const ctx = small.getContext('2d');
-      ctx.imageSmoothingQuality = 'high';
-      // glTF pictures are decoded top row first and uploaded as they are (flipY off): drawn
-      // straight onto the canvas they keep their rows.
-      ctx.drawImage(image, 0, 0, size.width, size.height);
+      small = resizePicture(image, size);
       bySource.set(image, small);
       shrunk++;
     }
