@@ -276,3 +276,25 @@ test('fitting a parallel opening view preserves the target and direction without
   SV.setOpeningView(p, null);
   assert.deepEqual(SV.fittedPosition(p, v, .75), [5, 4, 6]);
 });
+
+test('opening lens presets fit a different screen on first load and after updating on a phone', async () => {
+  const { lensById, vfovForLens } = await import('../js/lens.js');
+  const p = store.propertyTemplate('Views');
+  const lens = lensById('0.5'), wide = 1.5, phone = .48;
+  const wideFov = vfovForLens(lens, wide), phoneFov = vfovForLens(lens, phone);
+  const s = state();
+  s.camera.fov = wideFov;
+  const v = SV.addSavedView(p, 'Garden', s);
+  assert.equal(SV.fittedFov(p, v, phone), wideFov);
+  SV.setOpeningView(p, v.id, wide);
+  assert.equal(SV.fittedFov(p, v, phone), phoneFov);
+  assert.equal(v.camera.fov, wideFov);
+  s.camera.fov = phoneFov;
+  const updated = SV.updateSavedView(p, v.id, s, phone);
+  assert.equal(SV.fittedFov(p, updated, wide), wideFov);
+  updated.camera.parallel = true;
+  assert.equal(SV.fittedFov(p, updated, wide), phoneFov);
+  delete updated.camera.parallel;
+  updated.camera.fov = 61;
+  assert.equal(SV.fittedFov(p, updated, wide), 61);
+});
