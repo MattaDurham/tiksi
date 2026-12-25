@@ -95,7 +95,7 @@ import { carriesTrim, droppedTrim, endTrimDrag } from './product-drag.js';
 import { objectPanelHtml, bindObjectPanel, multiPanelHtml, bindMultiPanel, planTagHtml, bindPlanTag } from './object-panel.js';
 import { ensureCanonTag, nameTag } from './tags.js';
 import { CANON, UNTAGGED, UNTAGGED_LABEL, tagById, tagIdOf, tagCounts, assignTag, addTag, renameTag, setTagColor, setTagShown, deleteTag, keysOnTag, planKey, forgetScanTags, tagShown, setHidden, hiddenKeys, showAllHidden, PHASES, PHASE_LABEL, phaseCounts, phaseShown, setPhaseShown, phaseOfKey, setPhase } from './tags.js';
-import { openingView, setOpeningView, fittedPosition, addSavedView, updateSavedView, renameSavedView, deleteSavedView, moveSavedView, applySavedTags, applySavedHidden, modelState, keepShowing } from './saved-views.js';
+import { openingView, setOpeningView, fittedPosition, fittedFov, addSavedView, updateSavedView, renameSavedView, deleteSavedView, moveSavedView, applySavedTags, applySavedHidden, modelState, keepShowing } from './saved-views.js';
 import { programForTag, programTagModels, programTagSelection, setProgramGroup } from './program-tags.js';
 import { viewRenderingName } from './view-renderings.js';
 import { stampBytes, labelFor } from './rendering-stamp.js';
@@ -6963,7 +6963,7 @@ function putViewOnScreen(v, ms) {
   rebuildNightLights();
   applyTagVisibility();
   applySection();
-  adoptFov(v.camera.fov);
+  adoptFov(fittedFov(prop, v, camera.aspect));
   setParallel(v.camera.parallel === true, v.mode === 'top' && v.camera.parallel === true);
   // A view from below the model opens the way BOTTOM does: orbiting under the horizon, no ground.
   setLookingUp(v.camera.position[1] < v.camera.target[1] - 0.01);
@@ -7038,7 +7038,7 @@ function viewMenu(id, at) {
   if (i < 0) return;
   popupMenu(at, [
     ['view-rename', 'RENAME', () => renameView(id)],
-    ['view-update', 'UPDATE TO WHAT SHOWS NOW', () => { updateSavedView(prop, id, viewState()); activeViewId = id; touch(); renderViews(); toast('View updated.', 'ok'); }],
+    ['view-update', 'UPDATE TO WHAT SHOWS NOW', () => { updateSavedView(prop, id, viewState(), camera.aspect); activeViewId = id; touch(); renderViews(); toast('View updated.', 'ok'); }],
     ['view-open', prop.openingView?.id === id ? 'CLEAR OPENING VIEW' : 'SET AS OPENING VIEW', () => {
       const clear = prop.openingView?.id === id;
       setOpeningView(prop, clear ? null : id, camera.aspect);
@@ -8037,7 +8037,7 @@ export function fieldAction(kind, id, value) {
   else if (kind === 'save-view') addView();
   // Saved-view editing for the panel: `value` is the new name.
   else if (kind === 'view-rename') { if (String(value || '').trim() && renameSavedView(prop, id, String(value).trim())) { touch(); renderViews(); } }
-  else if (kind === 'view-update') { if ((prop.savedViews || []).some(v => v.id === id)) { updateSavedView(prop, id, viewState()); activeViewId = id; touch(); renderViews(); toast('View updated.', 'ok'); } }
+  else if (kind === 'view-update') { if ((prop.savedViews || []).some(v => v.id === id)) { updateSavedView(prop, id, viewState(), camera.aspect); activeViewId = id; touch(); renderViews(); toast('View updated.', 'ok'); } }
   else if (kind === 'view-delete') { if ((prop.savedViews || []).some(v => v.id === id)) { deleteSavedView(prop, id); if (activeViewId === id) activeViewId = null; touch(); renderViews(); } }
   // Tools by tap. Choosing the tool that is on switches it off.
   else if (kind === 'tool') {

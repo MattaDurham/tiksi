@@ -25,7 +25,7 @@
 import { OVERRIDE_UNTAGGED, parseKey, PHASES, phaseOverrideKey, phaseShown, setPhaseShown, tagById } from './tags.js';
 import { programForTag, programTagModels } from './program-tags.js';
 import { normalizeSections } from './section-planes.js';
-import { VFOV_MIN, VFOV_MAX, DEFAULT_VFOV } from './lens.js';
+import { VFOV_MIN, VFOV_MAX, DEFAULT_VFOV, describeView, vfovForLens } from './lens.js';
 
 const ID_RE = /^[\w.:-]{1,80}$/;
 const MAX_VIEWS = 100, MAX_HIDDEN = 20000;
@@ -120,6 +120,15 @@ export function setOpeningView(prop, id, aspect) {
   else if ((prop.savedViews || []).some(v => v.id === id)) prop.openingView = { id, aspect: validAspect(aspect) };
 }
 
+// A preset covers the same phone frame in either orientation. Identify it using
+// the saved aspect before fitting it to this screen. Custom vertical angles stay fixed.
+export function fittedFov(prop, view, aspect) {
+  const { fov, parallel } = view.camera;
+  if (parallel || prop.openingView?.id !== view.id || !(aspect > 0)) return fov;
+  const lens = describeView(fov, prop.openingView.aspect)?.preset;
+  return lens ? vfovForLens(lens, aspect) : fov;
+}
+
 export function fittedPosition(prop, view, aspect) {
   const { position, target, parallel } = view.camera;
   if (!parallel || prop.openingView?.id !== view.id || !(aspect > 0)) return position;
@@ -202,7 +211,7 @@ export function addSavedView(prop, name, state) {
   (prop.savedViews = prop.savedViews || []).push(v);
   return v;
 }
-export function updateSavedView(prop, id, state) {
+export function updateSavedView(prop, id, state, aspect) {
   const i = (prop.savedViews || []).findIndex(v => v.id === id);
   if (i < 0) return null;
   const v = normalizeSavedView({ ...prop.savedViews[i], ...state, tags: tagState(prop), hidden: hiddenObjects(prop), id: undefined });
@@ -212,6 +221,7 @@ export function updateSavedView(prop, id, state) {
   // leaves it as it is (and makes a fresh one of that view beside it).
   delete v.standard;
   prop.savedViews[i] = v;
+  if (prop.openingView?.id === id && aspect > 0) setOpeningView(prop, id, aspect);
   return v;
 }
 // Keep what shows now in view `id`, leaving its camera, mode and name: `state` is what MODEL's
