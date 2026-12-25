@@ -246,3 +246,33 @@ test('project-linked tags use the program through legacy cameras, partial room p
   assert.equal(reopened.programTags[option.id], 'proj-option');
   assert.equal(T.keyShown(reopened, 'wall:w-main'), false);
 });
+
+test('opening view travels by id through reordering and migration, and clears on deletion', () => {
+  const p = store.propertyTemplate('Views');
+  const first = SV.addSavedView(p, 'Room', state());
+  const second = SV.addSavedView(p, 'Overview', state(9));
+  assert.equal(SV.openingView(p), undefined);
+  SV.setOpeningView(p, second.id, 1.5);
+  SV.moveSavedView(p, second.id, -1);
+  const back = SV.normalizeSavedViews(structuredClone(p));
+  assert.equal(SV.openingView(back).id, second.id);
+  SV.deleteSavedView(back, first.id);
+  assert.equal(back.openingView.aspect, 1.5);
+  SV.deleteSavedView(back, second.id);
+  assert.equal(back.openingView, undefined);
+  p.openingView.id = 'missing';
+  assert.equal(SV.normalizeSavedViews(p).openingView, undefined);
+});
+
+test('fitting a parallel opening view preserves the target and direction without changing its saved camera', () => {
+  const p = store.propertyTemplate('Views');
+  const v = SV.addSavedView(p, 'Overview', state());
+  SV.setOpeningView(p, v.id, 1.5);
+  assert.deepEqual(SV.fittedPosition(p, v, .75), [5, 4, 6]);
+  v.camera.parallel = true;
+  assert.deepEqual(SV.fittedPosition(p, v, .75), [10, 7, 12]);
+  assert.deepEqual(SV.fittedPosition(p, v, 2), [5, 4, 6]);
+  assert.deepEqual(v.camera.position, [5, 4, 6]);
+  SV.setOpeningView(p, null);
+  assert.deepEqual(SV.fittedPosition(p, v, .75), [5, 4, 6]);
+});

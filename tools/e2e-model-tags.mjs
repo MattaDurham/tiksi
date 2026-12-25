@@ -233,6 +233,10 @@ try {
   await page.locator('.v-views [data-view-name]').press('Enter');
   assert.equal(await prop(page, 'return p.savedViews[0].name'), 'Kitchen from the door', 'the pencil renames the view');
 
+  await page.locator('.v-views [data-view-edit]').click();
+  await page.locator('.v-ctx [data-ctx="view-open"]').click();
+  assert.equal(await prop(page, 'return p.openingView.id === p.savedViews[0].id'), true);
+
   // DOCUMENTS: a 3D view from above follows the model (no red), and its own override shows the roof.
   const vpId = await page.evaluate(async () => {
     const s = await import('/js/store.js'), ds = await import('/js/doc-sets.js');
@@ -263,6 +267,11 @@ try {
   assert.equal(await prop(page, 'return p.tags.find(t => t.id === "tag-roof").visible'), false);
   assert.equal(await prop(page, 'return p.savedViews.length'), 2);
   assert.equal(await prop(page, 'return p.savedViews[0].name'), 'Kitchen from the door', 'the new name comes back from the project file');
+
+  assert.equal(await page.locator('.v-view-tab[aria-selected=true]').innerText(), 'Kitchen from the door');
+  await page.locator('.v-views [data-view-edit]').click();
+  await page.locator('.v-ctx [data-ctx="view-open"]').click();
+  assert.equal(await prop(page, 'return !!p.openingView'), false);
 
   // Rename Roof in the tag list; the name, the hidden state, the chair's tag and the saved view
   // all come back from the project file.

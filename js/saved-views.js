@@ -99,7 +99,32 @@ export function normalizeSavedViews(p) {
     if (n) { taken.add(n.id); out.push(n); }
   }
   p.savedViews = out;
+  const opening = p.openingView;
+  if (opening && taken.has(opening.id)) {
+    p.openingView = { id: opening.id, aspect: validAspect(opening.aspect) };
+  } else delete p.openingView;
   return p;
+}
+
+// Opening MODEL is opt-in per property. Remember the width of the framing too, so a
+// parallel view chosen on a laptop still fits when opened on a phone.
+function validAspect(a) { return Number.isFinite(a) && a > 0 && a <= 10 ? a : 1; }
+
+export function openingView(prop) {
+  const id = prop.openingView?.id;
+  return id && (prop.savedViews || []).find(v => v.id === id);
+}
+
+export function setOpeningView(prop, id, aspect) {
+  if (id == null) delete prop.openingView;
+  else if ((prop.savedViews || []).some(v => v.id === id)) prop.openingView = { id, aspect: validAspect(aspect) };
+}
+
+export function fittedPosition(prop, view, aspect) {
+  const { position, target, parallel } = view.camera;
+  if (!parallel || prop.openingView?.id !== view.id || !(aspect > 0)) return position;
+  const scale = validAspect(prop.openingView.aspect) / aspect;
+  return scale > 1 ? position.map((x, i) => target[i] + (x - target[i]) * scale) : position;
 }
 
 // Which tags show right now: every tag and Untagged, and the existing and proposed halves of
@@ -216,6 +241,7 @@ export function renameSavedView(prop, id, name) {
 export function deleteSavedView(prop, id) {
   const before = (prop.savedViews || []).length;
   prop.savedViews = (prop.savedViews || []).filter(v => v.id !== id);
+  if (prop.openingView?.id === id) delete prop.openingView;
   return prop.savedViews.length < before;
 }
 export function moveSavedView(prop, id, by) {
