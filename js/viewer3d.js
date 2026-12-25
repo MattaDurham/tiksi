@@ -95,7 +95,7 @@ import { carriesTrim, droppedTrim, endTrimDrag } from './product-drag.js';
 import { objectPanelHtml, bindObjectPanel, multiPanelHtml, bindMultiPanel, planTagHtml, bindPlanTag } from './object-panel.js';
 import { ensureCanonTag, nameTag } from './tags.js';
 import { CANON, UNTAGGED, UNTAGGED_LABEL, tagById, tagIdOf, tagCounts, assignTag, addTag, renameTag, setTagColor, setTagShown, deleteTag, keysOnTag, planKey, forgetScanTags, tagShown, setHidden, hiddenKeys, showAllHidden, PHASES, PHASE_LABEL, phaseCounts, phaseShown, setPhaseShown, phaseOfKey, setPhase } from './tags.js';
-import { addSavedView, updateSavedView, renameSavedView, deleteSavedView, moveSavedView, applySavedTags, applySavedHidden, modelState, keepShowing } from './saved-views.js';
+import { openingView, setOpeningView, fittedPosition, addSavedView, updateSavedView, renameSavedView, deleteSavedView, moveSavedView, applySavedTags, applySavedHidden, modelState, keepShowing } from './saved-views.js';
 import { programForTag, programTagModels, programTagSelection, setProgramGroup } from './program-tags.js';
 import { viewRenderingName } from './view-renderings.js';
 import { stampBytes, labelFor } from './rendering-stamp.js';
@@ -6967,7 +6967,7 @@ function putViewOnScreen(v, ms) {
   setParallel(v.camera.parallel === true, v.mode === 'top' && v.camera.parallel === true);
   // A view from below the model opens the way BOTTOM does: orbiting under the horizon, no ground.
   setLookingUp(v.camera.position[1] < v.camera.target[1] - 0.01);
-  flyTo(new THREE.Vector3(...v.camera.position), new THREE.Vector3(...v.camera.target), ms);
+  flyTo(new THREE.Vector3(...fittedPosition(prop, v, camera.aspect)), new THREE.Vector3(...v.camera.target), ms);
   // The client page lays its own choices over the view (client-view.js): the iteration shown and
   // the furniture switch.
   if (clientMode && clientControls && clientControls.viewApplied && (prop.savedViews || []).includes(v)) clientControls.viewApplied(v);
@@ -7039,6 +7039,12 @@ function viewMenu(id, at) {
   popupMenu(at, [
     ['view-rename', 'RENAME', () => renameView(id)],
     ['view-update', 'UPDATE TO WHAT SHOWS NOW', () => { updateSavedView(prop, id, viewState()); activeViewId = id; touch(); renderViews(); toast('View updated.', 'ok'); }],
+    ['view-open', prop.openingView?.id === id ? 'CLEAR OPENING VIEW' : 'SET AS OPENING VIEW', () => {
+      const clear = prop.openingView?.id === id;
+      setOpeningView(prop, clear ? null : id, camera.aspect);
+      touch();
+      toast(clear ? 'MODEL will open with automatic framing.' : 'MODEL will open on ' + list[i].name + '.', 'ok');
+    }],
     ['view-render', 'RENDER THIS VIEW', () => renderSavedView(id)],
     i > 0 ? ['view-left', 'MOVE LEFT', () => { moveSavedView(prop, id, -1); touch(); renderViews(); }] : null,
     i < list.length - 1 ? ['view-right', 'MOVE RIGHT', () => { moveSavedView(prop, id, 1); touch(); renderViews(); }] : null,
@@ -7618,6 +7624,12 @@ function openModel(root) {
   }
 
   const focus=pendingScanFocus || prop.modelSourceId,token=mountId,focusVersion=selectionVersion;pendingScanFocus=null;
+  // Explicit destinations, a preserved camera and embedded viewers own their framing.
+  // Apply the opening layers before the scan queue starts, without flying across the site.
+  if (!kept && !focus && !resumed && !clientMode && !besideMode && !/[?&](pin|match|select)=/.test(location.hash)) {
+    const first = openingView(prop);
+    if (first) { activeViewId = first.id; showView(first, 0); }
+  }
   loadShownScans().then(()=>{if(token===mountId && selectionVersion===focusVersion && !match && !kept && focus && scanObjs[focus]){setSelection({kind:'scan',id:focus});frameObject(scanObjs[focus]);}});
   // The address belongs to the page beside the model, not to the model.
   if (besideMode) return;
