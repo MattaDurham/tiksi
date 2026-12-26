@@ -9,9 +9,9 @@ import { drawingArea, numberViewports, normalizeViewport } from './doc-sets.js';
 import { workingModelSheets } from './working-model-sheets.js';
 import { workingFabricationSheets } from './working-fabrication-sheets.js';
 import { proposalChangeContent } from './proposal-change-document.js';
-import { approvedCover } from './approved-drawing-cover.js';
+import { approvedCover, addApprovedRoomPricing } from './approved-drawing-cover.js';
 import { approvedOptionsSheet } from './approved-drawing-options.js';
-import { approvedLocatorSheet } from './approved-drawing-locator.js';
+import { approvedLocatorSheet, approvedRoomScheduleSheet } from './approved-drawing-locator.js';
 import { approvedElevationSheets } from './approved-drawing-elevations.js';
 import { approvedFabricationSheets } from './approved-drawing-fabrication.js';
 
@@ -386,7 +386,10 @@ function useApprovedFormat(set, property, job, format, scope, schedule, changes,
   const shop = approvedFabricationSheets(property, job, template, detail);
   const options = approvedOptionsSheet(property, job, template);
   const locator = approvedLocatorSheet(property, job, template, models);
-  const core = [options,locator,...models,...shop].filter(Boolean);
+  const roomSchedule = approvedRoomScheduleSheet(property,job,template,models);
+  const rooms = selectedDocumentRooms(job);
+  if (roomSchedule && roomSchedule.number === template.cover?.roomPricingSheet) addApprovedRoomPricing(roomSchedule,job,rooms,template.cover,warnings);
+  const core = [options,locator,roomSchedule,...models,...shop].filter(Boolean);
   // Preserve the sequence of the approved set. A continuation follows the base sheet.
   const pages = new Map(source.sheets.map((s,i) => [s.number,i]));
   const order = n => pages.get(n.split('.')[0]) ?? Infinity;
@@ -395,7 +398,6 @@ function useApprovedFormat(set, property, job, format, scope, schedule, changes,
   set.paper = source.paper;
   set.orientation = source.orientation;
   set.titleBlock = { ...set.titleBlock, ...source.titleBlock, ...format.titleBlock };
-  const rooms = selectedDocumentRooms(job);
   const coverTarget = {number:'G-001', title:'Project summary and drawing index', viewports:[{id:'work-sheet-G-001-v1'}]};
   let directory = [];
   // G-002 belongs to the options. Keep the full clickable index in its own supplement.

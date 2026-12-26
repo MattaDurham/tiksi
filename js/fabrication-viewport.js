@@ -15,7 +15,11 @@ export function normalizeFabricationMarks(input) {
   for (const m of input.slice(0, 8000)) {
     if (!m || !bounded(m.x) || !bounded(m.y) || !fillColor(m.color)) continue;
     const base = { kind:m.kind, x:m.x, y:m.y, color:m.color };
-    if (m.kind === 'rect' && bounded(m.w) && bounded(m.h)) marks.push({...base, w:m.w, h:m.h});
+    if (m.kind === 'rect' && bounded(m.w) && bounded(m.h)) {
+      const target = typeof m.targetViewportId === 'string' && id.test(m.targetViewportId) && typeof m.label === 'string'
+        ? {targetViewportId:m.targetViewportId, label:m.label.slice(0,160)} : {};
+      marks.push({...base, w:m.w, h:m.h, ...target});
+    }
     if (m.kind === 'polygon' && bounded(m.w) && m.w > 0 && bounded(m.h) && m.h > 0 &&
         Array.isArray(m.points) && m.points.length >= 3 && m.points.length <= 512 &&
         m.points.every(p => Array.isArray(p) && p.length === 2 &&
@@ -42,6 +46,8 @@ export function fabricationSvg(view, links, esc) {
     const fill = fillColor(color);
     if (mark.kind === 'rect') {
       output.push(`<rect x="${x}" y="${y}" width="${mark.w}" height="${mark.h}" fill="${fill}"/>`);
+      if (mark.targetViewportId) links.push({x:view.x*72+x,y:view.y*72+y,w:mark.w,h:mark.h,
+        targetId:mark.targetViewportId,label:mark.label});
       continue;
     }
     if (mark.kind === 'polygon') {

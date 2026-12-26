@@ -10,7 +10,7 @@ registerHooks({resolve(spec, ctx, next) {
 }});
 globalThis.indexedDB = {open(){throw Error('No IndexedDB in this test');}};
 globalThis.location ||= {hash:''};
-const { approvedCover } = await import('../js/approved-drawing-cover.js');
+const { approvedCover, addApprovedRoomPricing } = await import('../js/approved-drawing-cover.js');
 const { normalizeFabricationMarks } = await import('../js/fabrication-viewport.js');
 const { emptyWorkspace, ws, propertyTemplate } = await import('../js/store.js');
 const { jobAmounts } = await import('../js/job.js');
@@ -101,6 +101,23 @@ test('standard-specific rendering colors are data-only six-digit hex fills', () 
   assert.deepEqual(out.map(m=>m.color),['#e2e6e7','light']);
 });
 
+test('optional cover columns show discounted group amounts that add to the combined amount', () => {
+  const {property, job, template, rooms}=sample([group('a','First',.0402,30),group('b','Second',.0402,70)]);
+  template.cover.discountedLaborColumns=true;
+  const sheet=approvedCover(property,job,template,rooms);
+  const values = title => sheet.viewports.filter(v=>v.title===title).map(v=>v.text);
+  assert.deepEqual(values('Discounted labor'), ['$1.01','$1.00','$1.01','$1.00']);
+  assert.deepEqual(values('Combined discounted labor'), ['$2.01','$2.01']);
+  const bands=sheet.viewports.find(v=>v.id==='approved-cover-room-bands').marks;
+  assert.ok(['#e0ebe3','#e0e9f1','#c6dcd2'].every(color=>bands.some(m=>m.color===color)));
+});
+
+test('a fabrication component can target a named drawing detail', () => {
+  const mark={kind:'rect',x:12,y:9,w:80,h:32,color:'cut',targetViewportId:'detail-cap',label:'Cap board'};
+  assert.deepEqual(normalizeFabricationMarks([mark]),[mark]);
+  assert.ok(!normalizeFabricationMarks([{...mark,targetViewportId:'<invalid>'}])[0].targetViewportId);
+});
+
 test('a scope edited after layout approval immediately replaces the printed project wording', () => {
   const g=group('wall','Lining',3,25);
   const {property,job,template,rooms,rest}=sample([g]);
@@ -155,4 +172,21 @@ test('the cover index keeps the full index directly linked and maps fabrication 
     page=end+1;
   }
   assert.equal(page,112);
+});
+
+test('a summary can move room pricing to a separate schedule and omit payments', () => {
+  const {property,job,template,rooms}=sample([group('rail','Rail',2,60)]);
+  Object.assign(template.cover,{roomPricingSheet:'A-102',paymentSchedule:false,discountedLaborColumns:true,
+    scopeSummaryBySelection:{rail:'Refresh the main level.'},
+    secondaryPhotoBySelection:{rail:{photoId:'second',caption:'Second model view'}}});
+  property.photos.push({id:'second',mime:'image/jpeg'});
+  const schedule={id:'schedule',number:'A-102',title:'Room pricing and schedule',viewports:[{id:'schedule-heading'}]};
+  addApprovedRoomPricing(schedule,job,rooms,template.cover,[]);
+  const cover=approvedCover(property,job,template,rooms,[],[schedule]);
+  assert.equal(cover.viewports.filter(v=>v.kind==='image').length,2);
+  assert.doesNotMatch(contents(cover),/PAYMENT SCHEDULE|deposit on signing|Selected projects by room/i);
+  assert.match(contents(cover),/Refresh the main level/);
+  assert.match(contents(schedule),/SELECTED PROJECTS BY ROOM/);
+  assert.match(contents(schedule),/Discounted labor/);
+  assert.equal(cover.viewports.find(v=>v.title==='Schedule reference').targetViewportId,'schedule-heading');
 });
