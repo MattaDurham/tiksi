@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SECTION_KINDS, MAX_SECTIONS, startQuat, planeNormal, planeOf, flipped, rangeAlong, nearestOnPlane, movedTo,
-  moveSnapStep, snapTo, cutPrism, makeSection, normalizeSections, levelHeightOf, quatMul,
+  moveSnapStep, snapTo, cutPrism, makeSection, normalizeSections, levelHeightOf, cutsOffTop, quatMul,
 } from '../js/section-planes.js';
 import { normalizeSavedView } from '../js/saved-views.js';
 
@@ -103,4 +103,15 @@ test('a saved view keeps its planes; bad ones are dropped and old views still re
   assert.equal(levelHeightOf([{ ...level, q: flipped(level.q) }]), null, 'a flat cut seen from below is not the old top-off cut');
   assert.deepEqual(SECTION_KINDS, ['level', 'side', 'front', 'custom']);
   near(quatMul([0, 0, 0, 1], side.q), side.q);
+});
+
+test('overview recognises height-only and rotated top cuts without mistaking elevations for plans', () => {
+  const side = makeSection('side', [1, 1, 1]);
+  const level = makeSection('level', [1, 1, 1]);
+  assert.equal(cutsOffTop(undefined), false);
+  assert.equal(cutsOffTop({ on: true, height: 1.2 }), true);
+  assert.equal(cutsOffTop({ on: false, planes: [level] }), false);
+  assert.equal(cutsOffTop({ on: true, planes: [side, { ...side, q: level.q }] }), true);
+  assert.equal(cutsOffTop({ on: true, planes: [{ ...level, q: side.q }] }), false);
+  assert.equal(cutsOffTop({ on: true, planes: [{ ...level, q: flipped(level.q) }] }), false);
 });

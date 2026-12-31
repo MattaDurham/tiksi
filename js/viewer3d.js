@@ -56,7 +56,7 @@ import { qualityProfile, stillDimensions, effectiveQuality, deviceQualityChoice,
 import { icon } from './icons.js';
 import { buildPropertyGroup, buildFixtureGroup, buildTrimGroup, buildGround, modelBounds, roomCentres, wallCapPolygons, disposeBuilt, wallInteriorMaterialId } from './geometry.js';
 import { wallFaceLabels, wallSides, doorLeaves, doorShownOpen, setDoorShownOpen, doorGlass, plainOpening } from './wall-solids.js';
-import { SECTION_KINDS, SECTION_LABELS, MAX_SECTIONS, TURN_SNAP_DEG, moveSnapStep, snapTo, quatRotate, planeNormal, planeOf, flipped, rangeAlong, movedTo, makeSection, normalizeSections, levelHeightOf } from './section-planes.js';
+import { SECTION_KINDS, SECTION_LABELS, MAX_SECTIONS, TURN_SNAP_DEG, moveSnapStep, snapTo, quatRotate, planeNormal, planeOf, flipped, rangeAlong, movedTo, makeSection, normalizeSections, levelHeightOf, cutsOffTop } from './section-planes.js';
 import { addPhotoFromFile, photoUrl, photoById, revokePhotoUrls, photoBytes, ensureCameraFacts } from './photos-store.js';
 import { normalizeView, defaultHfov, hfovOf, viewFrame, viewForPin, FOV_MIN, FOV_MAX, FOUND_SOURCES } from './photo-match.js';
 import { wallAnchor, sheetPlacement, viewForSheet, PRINT_SIZES, DEFAULT_PRINT } from './pins.js';
@@ -142,7 +142,8 @@ let xray = false;
 // { on, planes: [{ id, kind, q, pos }], active: id of the plane whose handles show, done }.
 // `done` is DONE in the section bar: the cuts stay, the planes and their handles are put away.
 const sectionsByProp = {};
-let section = { on: false, planes: [], active: null };
+const emptySection = () => ({ on: false, planes: [], active: null });
+let section = emptySection();
 let sectionSnap = true, sectionSheets = true;   // snapping, and the floating sheets with their handles
 let clipPlanes = [];           // THREE.Plane per cut, in step with section.planes while the cut is on
 let sheetRoot = null, secMove = null, secTurn = null, secDragAt = -Infinity;
@@ -1316,6 +1317,7 @@ function sectionBox() {
   if (sectionBoxCache) return sectionBoxCache;
   const b = modelBounds(prop);
   const box = new THREE.Box3(new THREE.Vector3(b.minX, lowestElevation(), b.minY), new THREE.Vector3(b.maxX, modelTop(), b.maxY));
+  for (const w of prop.walls) box.max.y = Math.max(box.max.y, levelOfWall(prop, w).elevation + wallHeightOf(prop, w));
   for (const scan of prop.scans) {
     if (scan.visible === false || !scanObjs[scan.id]) continue;
     const sb = new THREE.Box3().setFromObject(scanObjs[scan.id]);
@@ -1497,17 +1499,14 @@ function clippedAway(h) {
   return !(m && m.userData && m.userData.noClip);
 }
 
-// Waist height on the lowest level: where a new flat cut starts.
-function defaultCutHeight() {
-  const lo = lowestElevation();
-  const H0 = levelHeight(prop, prop.levels.find(l => l.elevation === lo).id);
-  return lo + Math.min(1.2, H0 * 0.5);
-}
 function newSection(kind) {
-  const c = sectionBox().getCenter(new THREE.Vector3());
+  const box = sectionBox(), c = box.getCenter(new THREE.Vector3());
   const s = makeSection(kind, c.toArray(), camera.getWorldDirection(_v).toArray(), sectionSnap);
-  if (kind === 'level') s.pos[1] = defaultCutHeight();
-  if (sectionSnap) s.pos = movedTo(s, snapTo(planeOf(s).d, moveSnapStep(units())));
+  const step = moveSnapStep(units());
+  if (kind === 'level') {
+    // Start above every wall. Rounding down to the nearest snap would shave the tops off.
+    s.pos[1] = sectionSnap ? Math.ceil(box.max.y / step) * step : box.max.y;
+  } else if (sectionSnap) s.pos = movedTo(s, snapTo(planeOf(s).d, step));
   return s;
 }
 function addSection(kind) {
@@ -1587,6 +1586,13 @@ function fitDistance(radius) {
 export const STANDARD_VIEWS = [['top', 'Top'], ['bottom', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right'], ['iso', 'Iso']];
 const SIDE_DIRS = { front: [0.02, 0.26, 1], back: [-0.02, 0.26, -1], left: [-1, 0.26, 0.02], right: [1, 0.26, -0.02] };
 function presetView(name, immediate) {
+  if (!immediate && (name === 'frame' || name === 'iso') && cutsOffTop(section)) {
+    // Leave the saved tab before clearing the cut so autosave keeps its section intact.
+    keepInView();
+    activeViewId = null;
+    section = sectionsByProp[prop.id] = emptySection();
+    applySection(); renderHud(); renderViews();
+  }
   const { H, cx, cz, radius } = boundsInfo();
   const target = new THREE.Vector3(cx, H * 0.45, cz);
   let dir;
@@ -5563,7 +5569,6 @@ function toggleSection() {
   section.on = !section.on;
   if (section.on) section.done = false;
   if (section.on && !section.planes.length) {
-    // The first cut: flat, at waist height on the lowest level.
     const s = newSection('level');
     section.planes.push(s); section.active = s.id;
   }
@@ -6945,10 +6950,12 @@ function putViewOnScreen(v, ms) {
   }
   if (typeof v.xrayOpacity === 'number' && prop.env.xrayOpacity !== v.xrayOpacity) { prop.env.xrayOpacity = v.xrayOpacity; moved = true; if (xray && v.xray) applyXray(); }
   if (typeof v.uncertainty === 'boolean') uncertaintyShown = v.uncertainty;
+  // An uncut view with no planes must not inherit the last tab's cut on the next C.
   section.on = v.section.on;
-  if (typeof v.section.done === 'boolean') section.done = v.section.done;
-  if (v.section.planes) { section.planes = normalizeSections(v.section.planes); section.active = v.section.active; }
-  else if (v.section.on) {
+  section.done = !!v.section.done;
+  section.planes = normalizeSections(v.section.planes);
+  section.active = v.section.active ?? null;
+  if (v.section.on && !v.section.planes) {
     // A view saved when the cut could only move up and down: one flat cut at its height.
     const s = newSection('level');
     s.pos[1] = v.section.height;
@@ -7043,7 +7050,7 @@ function viewMenu(id, at) {
       const clear = prop.openingView?.id === id;
       setOpeningView(prop, clear ? null : id, camera.aspect);
       touch();
-      toast(clear ? 'MODEL will open with automatic framing.' : 'MODEL will open on ' + list[i].name + '.', 'ok');
+      toast(clear ? 'MODEL will open with automatic framing.' : 'MODEL will open on ' + list[i].name + (cutsOffTop(list[i].section) ? ' with full-height walls.' : '.'), 'ok');
     }],
     ['view-render', 'RENDER THIS VIEW', () => renderSavedView(id)],
     i > 0 ? ['view-left', 'MOVE LEFT', () => { moveSavedView(prop, id, -1); touch(); renderViews(); }] : null,
@@ -7438,7 +7445,7 @@ function onKeyDown(e) {
     return;
   }
   switch (e.code) {
-    case 'KeyF': presetView('frame'); break;
+    case 'KeyF': if (mode === 'top') setMode('orbit'); presetView('frame'); break;
     case 'KeyT': setMode('top'); break;
     case 'KeyO': setMode('orbit'); break;
     case 'KeyW': setMode('walk'); break;
@@ -7516,7 +7523,10 @@ function openModel(root) {
     return;
   }
   ensureDefaults(prop);
-  section = sectionsByProp[prop.id] || (sectionsByProp[prop.id] = { on: false, planes: [], active: null });
+  // Only an in-place rebuild should carry a horizontal cut into the opening frame.
+  const kept = keepView && lastView && lastView.propId === prop.id ? lastView : null;
+  section = sectionsByProp[prop.id];
+  if (!section || (!kept && cutsOffTop(section))) section = sectionsByProp[prop.id] = emptySection();
   applyTextureLimits();
   setTextureUse(texturesOnScreen);
   root.innerHTML = `
@@ -7610,7 +7620,6 @@ function openModel(root) {
   renderer.setAnimationLoop(tick);
   requestRender(4);
   // A rebuild that must not move the picture (keepViewOnNextMount): the camera last shown.
-  const kept = keepView && lastView && lastView.propId === prop.id ? lastView : null;
   keepView = false;
   if (kept && controls && controls.target) {
     setLookingUp(kept.position[1] < kept.target[1] - .01);
@@ -7628,7 +7637,13 @@ function openModel(root) {
   // Apply the opening layers before the scan queue starts, without flying across the site.
   if (!kept && !focus && !resumed && !clientMode && !besideMode && !/[?&](pin|match|select)=/.test(location.hash)) {
     const first = openingView(prop);
-    if (first) { activeViewId = first.id; showView(first, 0); }
+    // Reuse the opening camera and layers without activating a clipped tab.
+    // Selecting the tab explicitly still recalls its original section.
+    if (cutsOffTop(first?.section)) {
+      showView({ ...first, section: emptySection() }, 0);
+      // A low camera would leave the ceilings between us and the rooms.
+      if (camera.position.y < modelTop()) { setMode('orbit'); presetView('frame', true); }
+    } else if (first) { activeViewId = first.id; showView(first, 0); }
   }
   loadShownScans().then(()=>{if(token===mountId && selectionVersion===focusVersion && !match && !kept && focus && scanObjs[focus]){setSelection({kind:'scan',id:focus});frameObject(scanObjs[focus]);}});
   // The address belongs to the page beside the model, not to the model.
