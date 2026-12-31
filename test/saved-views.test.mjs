@@ -264,6 +264,18 @@ test('opening view travels by id through reordering and migration, and clears on
   assert.equal(SV.normalizeSavedViews(p).openingView, undefined);
 });
 
+test('an unnamed markup camera keeps its framing when the property has no opening view', () => {
+  const p = store.propertyTemplate('Markup');
+  const v = state();
+  assert.equal(v.id, undefined);
+  assert.equal(p.openingView, undefined);
+  for (const parallel of [false, true]) {
+    v.camera.parallel = parallel;
+    assert.equal(SV.fittedFov(p, v, .5), v.camera.fov);
+    assert.deepEqual(SV.fittedPosition(p, v, .5), [5, 4, 6]);
+  }
+});
+
 test('fitting a parallel opening view preserves the target and direction without changing its saved camera', () => {
   const p = store.propertyTemplate('Views');
   const v = SV.addSavedView(p, 'Overview', state());
