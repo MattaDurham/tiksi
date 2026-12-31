@@ -1,6 +1,7 @@
 import { openingProblems } from './opening-validation.js';
 import { openingDimensions } from './opening-dimensions.js';
 import { openingProfileValue, openingGridFields } from './opening-profile-edit.js';
+import { mountServiceTrace } from './service-trace.js';
 import { modelAnnotations } from './model-annotations.js';
 import { faceTotals, wallSideTotals } from './room-faces.js';
 import { currentScopeTarget } from './model-focus.js';
@@ -116,6 +117,7 @@ let annotRoot = null, annotLabels = [];   // DIMENSIONS, ROOMS and NUMBERS: line
 let cameraRoot = null, positionRoot = null;   // photo cameras and numbered photo positions
 let prop = null;
 let selection = null;          // {kind:'wall'|'room'|'opening'|'scan'|'pin'|'note', id}
+let serviceTrace = null;
 let selectionVersion = 0;      // late mount focus must not replace a newer user selection
 let tagPicks = [];             // tag keys (tags.js) of the selected objects; Shift-click adds more
 // The selected objects one by one: { key, keys (the tag keys it covers), scanId (its model, or
@@ -2077,6 +2079,10 @@ function renderFrame(still = false) {
   frameCounts[fast ? 'fastFrames' : 'fullFrames']++;
   mirrors.update(scanObjs, camera, { enabled: !xray && !uncertaintyShown,
     textureSize: quality() === 'low' ? 256 : quality() === 'medium' ? 512 : 1024 });
+  const restoreTrace = !still && serviceTrace?.mask(scanObjs);
+  try { renderModelFrame(still); } finally { if (restoreTrace) restoreTrace(); }
+}
+function renderModelFrame(still) {
   if (batches.beginFrame(scanObjs, uncertaintyShown)) invalidateShadows();
   if (renderer.shadowMap.needsUpdate) frameCounts.shadowRefreshes++;
   if (renderer.shadowMap.needsUpdate) sunThroughOpenings();
@@ -2091,6 +2097,7 @@ function renderFrame(still = false) {
     mirrors.draw(() => {
       if (uncertaintyShown) withUncertainty([modelGroup, scanRoot], uncertaintyRecord, () => composer.render()); else composer.render();
     });
+    if (!still) serviceTrace?.render(renderer, cam);
   }
   finally { batches.endFrame(); if (fog) { fog.near -= PARALLEL_BACK; fog.far -= PARALLEL_BACK; } }
 }
@@ -2357,6 +2364,7 @@ function pick(e, opts) {
     if (o.userData.kind === 'grid') continue;
     if (opts.surfaceOnly && ['pin', 'note', 'camera', 'position'].includes(o.userData.kind)) continue;
     const n = h.face ? h.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(h.object.matrixWorld)) : new THREE.Vector3(0, 1, 0);
+    if (opts.trace && o.userData.kind === 'scan' && serviceTrace?.ignore(o.userData.id)) continue;
     const part = o.userData.kind === 'scan' ? partKeyForObject(o, h.object) : null;
     return { kind: o.userData.kind, id: o.userData.id, point: h.point, normal: n, object: o, wallId: o.userData.wallId, faceId: o.userData.faceId, cap: !!o.userData.cap, part, mesh: h.object, face: h.faceIndex };
   }
@@ -2388,6 +2396,10 @@ function onPointerUp(e) {
   // While marking up, a tap or click on the view is the markup's (or nobody's), never a selection.
   if (markup && markup.takesClicks()) return;
   if (mode === 'walk') {
+    if (serviceTrace?.open && !clientMode && !walkLocked) {
+      const hit = pick(e, { trace: true });
+      if (hit && serviceTrace.hit(hit.part || planKey(hit.kind, hit.id))) return;
+    }
     walkClicked(e);
     return;
   }
@@ -2399,11 +2411,16 @@ function onPointerUp(e) {
   if (tool === 'note') return placeNote(e);
   if (match && match.points && match.points.mode === 'model') return addMatchModelPoint(e);
   retryPickIndex();
-  // The phone layout has no inspector, so a tap only acts on a photo pin or a note. It is still
-  // the nearest thing under the finger that counts: a pin or note behind a wall or a scan is
-  // not opened through it. (Large scans are tested through the pick index, so this is cheap.)
-  const hit = pick(e);
+  // On a phone a mapped fixture can be traced directly. Keep the normal desktop
+  // selection behaviour until Trace services is open. A wall still blocks picking
+  // a pin or note behind it. Only explicit illustration layers are skipped.
+  const tracing = serviceTrace && !match && (fieldLayout() || serviceTrace.open);
+  const hit = pick(e, { trace: tracing });
   if (!hit || hit.kind === 'ground') { setSelection(null); return; }
+  if (tracing && hit.kind !== 'pin' && hit.kind !== 'note') {
+    const key = hit.part || (hit.kind === 'fixture' ? planKey('fixture', hit.id) : null);
+    if (serviceTrace.hit(key)) return;
+  }
   if (fieldLayout() && hit.kind === 'note') { setSelection(null); openNoteEditor({ note: noteById(hit.id), at: { x: e.clientX, y: e.clientY } }); return; }
   if (fieldLayout() && hit.kind !== 'pin') { setSelection(null); return; }
   if (hit.kind === 'pin') { setSelection({ kind: 'pin', id: hit.id }); const ph = photoById(prop, hit.id); if (ph && ph.kind === 'document') flyToSheet(hit.id); else openLightbox(hit.id); return; }
@@ -6908,6 +6925,7 @@ function makeStandardViews() {
     + (r.skipped ? ' ' + r.skipped + ' did not fit: a property keeps 100 views.' : ''), r.skipped ? 'warn' : 'ok');
 }
 function goToView(id) {
+  if (serviceTrace?.open) serviceTrace.close();
   const v = (prop.savedViews || []).find(x => x.id === id);
   if (!v) return;
   keepInView();
@@ -7367,6 +7385,7 @@ function renderFovPanel() {
 }
 
 function setTool(next) {
+  if (next !== 'select' && serviceTrace?.open) serviceTrace.close();
   if (next !== 'select') endMatch();
   if (next !== 'select' && markup && markup.isOn()) markup.setOn(false);
   if (tool === 'measure' && next !== 'measure') { measureDraft = null; measureRoot.children.filter(c => c.userData.draft).forEach(c => { measureRoot.remove(c); c.geometry.dispose(); c.material.dispose(); }); }
@@ -7429,6 +7448,7 @@ function onKeyDown(e) {
   if (besideMode && !keysHere) return;
   if (ctxMenu && e.code === 'Escape') { closeContextMenu(); e.preventDefault(); return; }
   if (markup && markup.key(e)) return;
+  if (e.code === 'Escape' && serviceTrace?.open && !document.querySelector('.v-lightbox')) { serviceTrace.close(); return; }
   if (mode === 'walk') {
     walkKeys[e.code] = true;
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) { e.preventDefault(); requestRender(2); }
@@ -7566,6 +7586,21 @@ function openModel(root) {
   wrapEl.insertBefore(renderer.domElement, wrapEl.firstChild);
   setupScene();
   setupComposer();
+  if (!clientMode && !besideMode) {
+    serviceTrace = mountServiceTrace(wrapEl, prop, {
+      objectForKey,
+      begin() { setTool('select'); endMatch(); if (mode === 'walk') setMode('orbit'); },
+      frame(box) {
+        if (mode !== 'orbit') setMode('orbit');
+        setLookingUp(false);
+        const centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+        const dir = size.z > size.x ? new THREE.Vector3(.95, .85, .35) : new THREE.Vector3(.35, .85, .95);
+        const distance = fitDistance(Math.max(.65, size.length() * .63));
+        flyTo(centre.clone().addScaledVector(dir.normalize(), distance), centre, 600);
+      },
+      redraw: () => requestRender(2), photo: openLightbox,
+    });
+  }
   rebuildGround();
   rebuildModel();
   applyQuality();
@@ -7892,6 +7927,7 @@ function rememberView() {
 }
 
 export function unmount() {
+  serviceTrace?.dispose(); serviceTrace = null;
   try { keepInView(); } catch (e) { console.warn('What shows was not kept in the view:', e); }
   try { rememberView(); } catch (e) { console.error(e); }
   if (besideMode) { document.removeEventListener('pointerdown', notePress, true); besideMode = false; keysHere = true; }
@@ -8039,6 +8075,7 @@ export function fieldState() {
 }
 export function fieldAction(kind, id, value) {
   if (!scene || !prop) return;
+  if (kind === 'trace') { serviceTrace?.choose(id); return; }
   if (kind === 'mode') setMode(id);
   else if (kind === 'camera') { if (mode !== 'orbit') setMode('orbit'); presetView(id); }
   else if (kind === 'position') {

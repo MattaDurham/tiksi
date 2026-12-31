@@ -124,14 +124,14 @@ export function setOpeningView(prop, id, aspect) {
 // the saved aspect before fitting it to this screen. Custom vertical angles stay fixed.
 export function fittedFov(prop, view, aspect) {
   const { fov, parallel } = view.camera;
-  if (parallel || prop.openingView?.id !== view.id || !(aspect > 0)) return fov;
+  if (parallel || !view.id || prop.openingView?.id !== view.id || !(aspect > 0)) return fov;
   const lens = describeView(fov, prop.openingView.aspect)?.preset;
   return lens ? vfovForLens(lens, aspect) : fov;
 }
 
 export function fittedPosition(prop, view, aspect) {
   const { position, target, parallel } = view.camera;
-  if (!parallel || prop.openingView?.id !== view.id || !(aspect > 0)) return position;
+  if (!parallel || !view.id || prop.openingView?.id !== view.id || !(aspect > 0)) return position;
   const scale = validAspect(prop.openingView.aspect) / aspect;
   return scale > 1 ? position.map((x, i) => target[i] + (x - target[i]) * scale) : position;
 }

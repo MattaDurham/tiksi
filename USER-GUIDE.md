@@ -166,6 +166,14 @@ The left pane holds MODEL's views, tools and switches, in groups that fold to th
 4. Use SECTION to cut through the building and reveal interiors: the cut floats in the view as a see-through plane. Drag its arrow to slide it and a ring to turn it. Choose DONE when the cuts are placed: the planes, their handles and the strip go away and a clean section is left. Use X-RAY to inspect overlapping references.
 5. For lighting and render quality, open Lighting and sun under DISPLAY. For an image, choose Render a still image there, or RENDER THIS VIEW on a saved view's tab.
 
+### Trace services in 3D
+
+When a property has mapped service runs, tap a linked fixture in MODEL on a phone. On a computer, choose **Trace services** first, then click the fixture. You can also pick a run from the list to find equipment behind a wall or outside the current view.
+
+The camera frames the run. Drag to orbit and use **Fit run** to see the whole path again. A fixture can have several connections. Choose one of the buttons below the run name to switch between them. **Photos** opens linked evidence where available. **Done** clears the highlight. Changing saved views clears it too.
+
+Solid turquoise marks observed portions. Dashed amber marks estimates, including unconfirmed connections. Verify hidden runs and circuit assignments on site. Traces show the recorded survey positions. Review the mapping again after moving equipment or replacing an imported model.
+
 ### Other features here
 
 **Undo and redo.** Press Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z (Ctrl+Y also redoes), or choose UNDO and REDO on the top bar. MODEL and PHOTOS → VIDEOS share up to 80 edits per project during this session, such as finishes, door states, trim and applied tape readings. Disk saves and view switches retain history; a reload or file import starts fresh. Unrelated shared edits are kept; a conflicting change disables restoration rather than overwriting it. Photos, notes and imported references are outside this undo.
