@@ -91,16 +91,24 @@ try {
   const offStep = (v, step) => Math.abs(v / step - Math.round(v / step)) * step;
   const bar = page.locator('.v-sections');
 
-  // SECTION: one flat cut that slides up and down, as before, now with a floating plane.
-  assert.equal(await bar.isVisible(), false);
+  const overview = async () => {
+    assert.equal((await state()).on, false);
+    assert.equal((await scene()).clip, 0, 'nothing clips the full walls');
+    await page.waitForFunction(() => window.testScene.getObjectByName('property').userData.levels
+      .some(l => l.ceilings.children.length && !l.ceilings.visible));
+    assert.equal(await bar.isVisible(), false);
+  };
+  await overview();
+
+  // SECTION starts at the first snap at or above the top of the walls.
   await page.locator('[data-section]').click();
   let st = await state(), sc = await scene();
   assert.equal(st.on, true); assert.equal(st.planes.length, 1); assert.equal(st.planes[0].kind, 'level');
-  assert.ok(Math.abs(st.planes[0].normal[1] - 1) < 1e-9 && Math.abs(st.planes[0].d - 1.2) < 1e-9, 'the first cut takes the top off at waist height');
+  assert.ok(Math.abs(st.planes[0].normal[1] - 1) < 1e-9 && Math.abs(st.planes[0].d - 2.45) < 1e-9, 'the first cut leaves the full wall height');
   assert.deepEqual([sc.sheets, sc.sheetsShown, sc.clip, sc.handles], [1, true, 1, 2], 'one transparent plane, clipping, with its move and turn handles');
   assert.ok(sc.fillOpacity[0] > 0 && sc.fillOpacity[0] < 0.3, 'the floating plane is see-through');
   assert.match(await bar.innerText(), /1 UP\/DOWN[\s\S]*\+ UP AND DOWN[\s\S]*\+ SIDE TO SIDE[\s\S]*\+ FRONT TO BACK[\s\S]*\+ CUSTOM/);
-  assert.match(await bar.locator(".v-section-val").innerText(), /1200 mm/);
+  assert.match(await bar.locator(".v-section-val").innerText(), /2450 mm/);
 
   // SIDE TO SIDE: a second, upright cut; both clip at once.
   await page.locator('[data-cut-add=side]').click();
@@ -209,10 +217,12 @@ try {
   await page.locator('#side [data-act=cut-edit]').click();
   assert.equal((await state()).done, false, 'the left pane edits the cuts too');
 
-  // The cuts stay with the property when the view is left and opened again.
+  // A regular visit starts clear. The saved tab still restores all three cuts.
   await page.locator('#rail a[data-view=photos]').click();
   await page.locator('#rail a[data-view=model]').click();
-  await page.waitForFunction(() => window.testScene?.getObjectByName('section planes')?.children.length === 3);
+  await page.locator('canvas.v-canvas').waitFor();
+  await overview();
+  await page.locator('.v-views [role=tab]').nth(clean - 1).click();
   assert.equal((await scene()).clip, 3);
 
   // The phone panel's direction choice swaps the active plane for a fresh one of that kind.
@@ -237,6 +247,39 @@ try {
   assert.equal(await bar.isVisible(), false);
   assert.ok(!/\bactive\b/.test(await page.locator('[data-section]').getAttribute('class')), 'SECTION is off in the left pane');
 
+  // A saved opening view can carry the old half-height section. Use its camera without
+  // overwriting its cut, even when returning to the overview via desktop or phone.
+  await page.locator('[data-section]').click();
+  await bar.locator('.v-section-range').evaluate(el => { el.value = '1.2'; el.dispatchEvent(new Event('input')); });
+  await page.locator('.v-views .v-view-add').click();
+  await page.locator('.v-views [data-view-edit]').click();
+  await page.locator('.v-ctx [data-ctx="view-open"]').click();
+  await page.locator('#rail a[data-view=photos]').click();
+  await page.locator('#rail a[data-view=model]').click();
+  await page.locator('canvas.v-canvas').waitFor();
+  await overview();
+  for (const action of ['desktop', 'phone']) {
+    await page.locator('.v-views [role=tab]').last().click();
+    assert.ok(Math.abs((await state()).planes[0].d - 1.2) < 1e-9);
+    assert.equal((await scene()).clip, 1);
+    if (action === 'desktop') await page.keyboard.press('f');
+    else await page.evaluate(async () => (await import('/js/viewer3d.js')).fieldAction('camera', 'frame'));
+    await overview();
+    assert.equal(await page.locator('.v-view-tab[aria-selected=true]').count(), 0);
+  }
+  // An older file only has a height. Its low camera would show the ceilings.
+  await page.evaluate(async () => {
+    const p = (await import('/js/store.js')).activeProperty(), v = p.savedViews.at(-1);
+    v.section = { on: true, height: 1.2 };
+    v.camera.position[1] = 1.8;
+  });
+  await page.locator('#rail a[data-view=photos]').click();
+  await page.locator('#rail a[data-view=model]').click();
+  await page.locator('canvas.v-canvas').waitFor();
+  await overview();
+  await page.screenshot({ path: resolve(output, 'overview.png') });
+  await page.locator('.v-views [role=tab]').last().click();
+  assert.equal((await scene()).clip, 1, 'the original height-only tab remains available');
   assert.deepEqual(errors, []);
   console.log('ok   section planes: flat, side-to-side and custom cuts clip together; the arrow slides and the rings turn a plane; SNAP holds 5 cm and 15 degrees and frees them when off; flip, slider, saved view, hidden planes, remount and removal');
 } finally { await browser.close(); server.close(); }

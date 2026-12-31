@@ -147,3 +147,9 @@ export function levelHeightOf(list) {
   for (const s of list || []) { const n = planeNormal(s.q); if (n[1] > 0.9999) return s.pos[1]; }
   return null;
 }
+
+// A saved section without planes is the original height-only cut. A rotated
+// plane's current direction, not the tool that placed it, determines what it hides.
+export function cutsOffTop(section) {
+  return !!section?.on && (!section.planes?.length || levelHeightOf(section.planes) != null);
+}
