@@ -624,10 +624,58 @@ async function no3dChecks(browser, say) {
   say('a MODEL that cannot open says so');
 }
 
+async function serviceChecks(browser, say) {
+  const context = await browser.newContext(iphone);
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(url + '/#/budget');
+  await page.locator('#btn-file').waitFor({ state: 'attached' });
+  await page.evaluate(async () => {
+    const s = await import('/js/store.js');
+    s.ws.data = s.emptyWorkspace();
+    const p = s.propertyTemplate('Service check');
+    p.fixtures.push({ id: 'basin', kind: 'bath', subtype: 'vanity', level: p.levels[0].id,
+      x: 0, y: 0, w: 2, d: 1, y0: 0, h: 1, rot: 0 });
+    p.serviceRuns = [
+      { id: 'feed', path: [[-2,.2,0],[-1,.2,0]], state: 'observed', trace: ['feed'] },
+      { id: 'hot', path: [[-1,.2,0],[0,.2,0],[0,1,0]], keys: ['fixture:basin'], system: 'Hot',
+        trace: ['feed','hot'], focus: ['fixture:basin'], labels: [{ name: 'Basin', at: [0,1,0] }] },
+      { id: 'cold', path: [[1,1,0],[0,1,0]], keys: ['fixture:basin'], system: 'Cold', trace: ['cold'] },
+    ];
+    p.savedViews = [{ id: 'basin-view', name: 'Basin', camera: { position: [0,2,3], target: [0,.5,0], fov: 55 } }];
+    p.openingView = { id: 'basin-view', aspect: 1 };
+    s.ws.data.properties.push(p); s.ws.data.settings.activePropertyId = p.id;
+    s.ws.data = s.tidiedCopy(s.ws.data);
+    location.hash = '#/model';
+  });
+  const canvas = page.locator('canvas.v-canvas'), panel = page.locator('.v-trace');
+  await canvas.waitFor(); await settled(page, 'fixture');
+  const box = await canvas.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await panel.getByRole('button', { name: 'Hot', exact: true }).waitFor({ timeout: 10000 });
+  await settled(page, 'highlight');
+  assert.match(await panel.innerText(), /estimated.*observed/);
+  assert.equal(await page.locator('.v-trace-label').innerText(), 'Basin');
+  const traced = await canvas.screenshot();
+  await panel.getByText('Done').tap();
+  await settled(page, 'trace dismissed');
+  const change = await difference(page, traced, await canvas.screenshot());
+  assert.ok(change.share > 0.0002, 'trace changes the WebGL image at the same camera');
+  assert.equal(await page.locator('.v-trace-label').count(), 0);
+  await panel.getByText('Trace services').tap();
+  await panel.locator('select').first().selectOption('cold');
+  assert.equal(await panel.getByRole('button', { name: 'Cold', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.match(await panel.innerText(), /Cold.*estimated/);
+  assert.doesNotMatch(await panel.innerText(), /observed/);
+  assert.deepEqual(errors, []);
+  await context.close();
+  say('a fixture tap traces the selected service through the model and Done clears the WebGL overlay');
+}
+
 async function allChecks(browser, engine) {
   const say = text => console.log('  ' + engine + ': ' + text);
   const only = process.env.E2E_PHONE_ONLY;   // one part, for working on this file
-  const parts = { touch: touchChecks, looks: manyLooksChecks, computer: computerChecks, queue: queueChecks, no3d: no3dChecks };
+  const parts = { services: serviceChecks, touch: touchChecks, looks: manyLooksChecks, computer: computerChecks, queue: queueChecks, no3d: no3dChecks };
   for (const [name, part] of Object.entries(parts)) if (!only || only === name) await part(browser, say);
 }
 

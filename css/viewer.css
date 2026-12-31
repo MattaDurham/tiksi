@@ -532,3 +532,34 @@ html.touch .pt-scopes .btn, html.touch .pt-filters .v-pill { min-height: 44px; }
 .model-panel-options label { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
 .model-panel-options .tp-picker-options { padding-inline: 0; }
 .model-panel-options small { display: block; margin-top: .25rem; color: var(--muted); }
+
+/* Service tracing is an overlay on MODEL, including the phone layout without an inspector. */
+.v-trace {
+  position: absolute; bottom: 16px; right: 16px; z-index: 7; max-width: calc(100% - 24px);
+  color: var(--ink); background: #10191ff5; border: 1px solid var(--line-2); border-radius: 14px;
+  box-shadow: 0 4px 20px #0005; overflow: auto; max-height: 45%; overscroll-behavior: contain;
+}
+.v-trace.open { width: 380px; padding: 10px; }
+.v-trace > div { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+.v-trace > div + div { margin-top: 7px; }
+.v-trace p { margin: 8px 2px; font: 13px/1.35 var(--sans); color: #e5ebef; white-space: pre-wrap; }
+.v-trace button, .v-trace select {
+  font: 600 14px var(--sans); min-height: 44px; padding: 8px 12px;
+  border-radius: 9px; border: 1px solid var(--line-2); background: #23313b; color: #fff;
+  cursor: pointer; white-space: nowrap; touch-action: manipulation;
+}
+.v-trace button:hover { border-color: var(--accent); }
+.v-trace button[aria-pressed=true], .v-trace > button { background: var(--accent); color: var(--accent-ink); }
+.v-trace select { min-width: 0; max-width: none; flex: 1; font-size: 16px; text-overflow: ellipsis; }
+html.phone .v-trace { bottom: calc(16px + var(--fd-bottom)); right: auto; left: calc(12px + var(--fd-left)); }
+html.phone .v-trace.open { bottom: calc(72px + var(--fd-bottom)); max-width: calc(100% - 24px - var(--fd-left) - var(--fd-right)); }
+html.phone:has(.fd-walk:not([hidden])) .v-trace { bottom: calc(142px + var(--fd-bottom)); }
+.v-trace-label {
+  position: absolute; top: 0; left: 0; z-index: 5; padding: 4px 7px; pointer-events: none;
+  white-space: nowrap; background: #10191ff2; border-radius: 5px; color: white; font: 600 12px var(--sans);
+}
+.v-trace-label::after {
+  content: ''; width: 8px; height: 8px; position: absolute; bottom: -15px; left: calc(50% - 6px + var(--tip, 0px));
+  background: white; border: 2px solid #10191f; border-radius: 50%;
+}
+.v-trace-label.below::after { bottom: auto; top: -15px; }
