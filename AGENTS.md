@@ -59,8 +59,19 @@ and a fabrication package require different evidence.
    archives and their companion files. Check import warnings and truncated lists.
    Preserve original bytes and scope out unrelated records. For a name-only
    property, record the brief and missing sources and do the work that the brief
-   already supports. For a folder or link, retain the capture ID and any raw
-   keyframes, poses, depth or confidence data available.
+   already supports.
+   **Download and use every scan and its photos on every project or property
+   creation and update.** Recheck the source inventory each time. Download all
+   project photos and, for each individual capture, both the scan and the full
+   original image or raw keyframe export with available poses, depth and
+   confidence data. Keep the capture IDs and original files private. Reuse
+   verified unchanged copies. A combined model, textured mesh, thumbnail or
+   selection of frames cannot establish photo coverage.
+   Check archive integrity and readable image counts per capture against source
+   totals when available. Record missing, partial, unavailable or unverified
+   sets and their next recovery step. Report any gaps to the owner. Use the
+   photos alongside the scans to check layout, geometry and finishes before
+   handoff. Distinguish what was downloaded from what was reviewed.
 3. **Read the evidence.** Review plans, revisions and room photos. Work through
    walkthroughs for distinct tape readings in MEASURE. Record frame/time, room,
    element, endpoints, units and legibility. Index relevant visit audio by
