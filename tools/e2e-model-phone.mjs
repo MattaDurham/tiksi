@@ -643,6 +643,17 @@ async function serviceChecks(browser, say) {
       { id: 'cold', path: [[1,1,0],[0,1,0]], keys: ['fixture:basin'], system: 'Cold', trace: ['cold'] },
     ];
     p.savedViews = [{ id: 'basin-view', name: 'Basin', camera: { position: [0,2,3], target: [0,.5,0], fov: 55 } }];
+    const { writeGlb, boxGeometry } = await import('/tools/synthetic-model.mjs');
+    const rack = writeGlb({
+      looks: [{ name: 'Oak', color: [.5, .3, .1, 1], roughness: .7 }],
+      meshes: [{ geometry: boxGeometry(.0889, 1, .0381), look: 0 }],
+      nodes: [{ name: 'Rack', extras: { sketchupComponent: 'Rack', sketchupDefinitionId: 'rack', sketchupInstance: 'inst' },
+        children: [{ name: 'Board', mesh: 0, translation: [4, .5, 0] }] }],
+    });
+    await s.putFile('rack', rack.glb.buffer, { format: 'glb' });
+    p.scans.push({ id: 'rack', name: 'Storage', format: 'glb', kind: 'mesh', pos: [0,0,0], rot: [0,0,0], scale: 1, visible: true,
+      componentProducts: { 'def:rack': { brand: 'Sample', status: 'likely' } } });
+    p.savedViews.push({ id: 'rack-view', name: 'Storage', camera: { position: [4,.5,2], target: [4,.5,0], fov: 55 } });
     p.openingView = { id: 'basin-view', aspect: 1 };
     s.ws.data.properties.push(p); s.ws.data.settings.activePropertyId = p.id;
     s.ws.data = s.tidiedCopy(s.ws.data);
@@ -651,6 +662,44 @@ async function serviceChecks(browser, say) {
   const canvas = page.locator('canvas.v-canvas'), panel = page.locator('.v-trace');
   await canvas.waitFor(); await settled(page, 'fixture');
   const box = await canvas.boundingBox();
+  const card = page.locator('.v-inspect');
+  async function hold(cancel) {
+    // Playwright has no portable touch-hold. Dispatch the pointer sequence on
+    // the canvas, bypassing pointer capture only for these synthetic fingers.
+    await canvas.evaluate(async (c, cancel) => {
+      const rect = c.getBoundingClientRect();
+      const send = (type, id = 81, dx = 0) => c.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, pointerType: 'touch', pointerId: id, isPrimary: id === 81,
+        clientX: rect.left + rect.width / 2 + dx, clientY: rect.top + rect.height / 2,
+        button: 0, buttons: type === 'pointerup' ? 0 : 1,
+      }));
+      c.setPointerCapture = c.releasePointerCapture = () => {};
+      try {
+        send('pointerdown');
+        if (cancel === 'drag') { send('pointermove', 81, 12); send('pointermove'); }
+        if (cancel === 'pinch') send('pointerdown', 82);
+        if (cancel === 'cancel') send('pointercancel');
+        await new Promise(resolve => setTimeout(resolve, 620));
+        if (cancel === 'pinch') send('pointerup', 82);
+        if (cancel !== 'cancel') send('pointerup');
+      } finally { delete c.setPointerCapture; delete c.releasePointerCapture; }
+    }, cancel);
+  }
+  for (const gesture of ['cancel', 'pinch', 'drag']) {
+    await hold(gesture);
+    assert.equal(await card.count(), 0, gesture + ' cancels inspection');
+    assert.equal(await page.locator('.v-trace.open').count(), 0, gesture + ' does not trace');
+  }
+  await hold();
+  assert.deepEqual(errors, []);
+  assert.match(await card.innerText(), /Existing.*Fixture/i);
+  assert.match(await card.innerText(), /Not identified/);
+  assert.equal(await card.getByText('Change product').count(), 0);
+  assert.equal(await page.locator('.v-trace.open').count(), 0);
+  await card.getByText('Trace services').tap();
+  assert.equal(await card.count(), 0);
+  await panel.getByText('Done').tap();
+  await settled(page, 'inspect and trace');
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await panel.getByRole('button', { name: 'Hot', exact: true }).waitFor({ timeout: 10000 });
   await settled(page, 'highlight');
@@ -667,9 +716,34 @@ async function serviceChecks(browser, say) {
   assert.equal(await panel.getByRole('button', { name: 'Cold', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.match(await panel.innerText(), /Cold.*estimated/);
   assert.doesNotMatch(await panel.innerText(), /observed/);
+  await panel.getByText('Done').tap();
+  await page.evaluate(async () => {
+    const { ws, activeProperty } = await import('/js/store.js');
+    activeProperty().phaseOf = { 'fixture:basin': 'p' };
+    ws.data.products.push({ id: 'match', name: 'Sample faucet', brand: 'Example', model: 'One' });
+  });
+  await hold();
+  assert.match(await card.innerText(), /Proposed.*Fixture/i);
+  await card.getByText('Change product').tap();
+  await card.getByLabel('Proposed product').selectOption('match');
+  await card.getByText('Apply').tap();
+  assert.match(await card.innerText(), /Proposed match/);
+  assert.match(await card.innerText(), /Example One/);
+  await card.getByText('Done').tap();
+  assert.equal(await card.count(), 0);
+  await viewer(page, "v.fieldAction('view', 'rack-view')");
+  await settled(page, 'rack');
+  await hold();
+  assert.deepEqual(errors, []);
+  assert.match(await card.innerText(), /Likely match/);
+  await card.getByLabel('Select part or assembly').selectOption({ label: 'Board' });
+  assert.match(await card.innerText(), /2×4/);
+  assert.doesNotMatch(await card.innerText(), /Likely match/);
+  await viewer(page, "v.fieldAction('view', 'basin-view')");
+  assert.equal(await card.count(), 0);
   assert.deepEqual(errors, []);
   await context.close();
-  say('a fixture tap traces the selected service through the model and Done clears the WebGL overlay');
+  say('hold inspects, a proposed fixture accepts a match, and tap traces a service until Done');
 }
 
 async function allChecks(browser, engine) {

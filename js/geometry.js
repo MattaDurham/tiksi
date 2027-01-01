@@ -271,7 +271,7 @@ export function buildFixtureGroup(f, ctx) {
   }
   for (const { part, geos } of byFinish.values()) {
     const rough = part.role === 'top' ? 0.3 : part.role === 'appliance' ? 0.35 : 0.8;
-    const m = mergedMesh(geos, matFor(part.material ? lookup(part.material, ctx?.matOpts) : null, FIXTURE_FALLBACK[part.role] || FIXTURE_FALLBACK.body, rough, ctx && ctx.matOpts), { kind: 'fixture', id: f.id });
+    const m = mergedMesh(geos, matFor(part.material ? lookup(part.material, ctx?.matOpts) : null, FIXTURE_FALLBACK[part.role] || FIXTURE_FALLBACK.body, rough, ctx && ctx.matOpts), { kind: 'fixture', id: f.id, role: part.role, finish: part.material || null });
     if (m) group.add(m);
   }
   return group;
@@ -540,7 +540,7 @@ export function buildWallGroup(wall, openings, property, ctx) {
     }
   }
 
-  const baseGeos = [];
+  const bases = new Map();
   const baseEnds = new Map();
   const endsAtDepth = depth => {
     if (!baseEnds.has(depth)) baseEnds.set(depth, wallEnds(wall, walls, depth));
@@ -571,6 +571,8 @@ export function buildWallGroup(wall, openings, property, ctx) {
         detail.height = Math.min(detail.height, s.v1);
         detail.radius = Math.min(detail.radius, detail.height);
         if (!detail.height || !detail.depth) continue;
+        if (!bases.has(sgn)) bases.set(sgn, { detail, geos: [] });
+        const baseGeos = bases.get(sgn).geos;
         const [start, end] = wallFaceSpan(s, L, ends, sgn), zi = sgn * h;
         const rows = shell?.surfaces.get(wall.id);
         const spans = rows ? exposedWallSpans(rows.filter(r => r.edge.side === sgn),0,detail.height) : [{ x0:start, x1:end }];
@@ -633,8 +635,10 @@ export function buildWallGroup(wall, openings, property, ctx) {
       if (holder.children.length) group.userData.faceParts.push({ faceId: p.faceId, object: holder });
     }
   }
-  const baseMesh = mergedMesh(baseGeos, trimMat(ctx.matOpts), { kind: 'wall', id: wall.id });
-  if (baseMesh) group.add(baseMesh);
+  for (const [side, { detail, geos }] of bases) {
+    const baseMesh = mergedMesh(geos, trimMat(ctx.matOpts), { kind: 'wall', id: wall.id, baseSide: side, baseDetail: detail });
+    if (baseMesh) group.add(baseMesh);
+  }
 
   // Openings, on the same clipped spans the solids were cut around.
   for (const { s0, s1, o } of openingSpans(wall, openings, L)) {
