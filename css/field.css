@@ -275,3 +275,22 @@ html.phone:has(.v-inspect) :is(.fd-frame, .fd-walk, .v-trace) { display: none !i
   .v-inspect { max-height: 68dvh; }
   .v-inspect header, .v-inspect footer { padding-block: 5px; }
 }
+.v-inspect header > div { flex: 1; min-width: 0; }
+.v-inspect header button:not(.vi-primary):last-child { color: #faf7ef; background: #374045; }
+.v-inspect .vi-membership { width: 100%; text-align: left; margin-bottom: 10px; white-space: normal; overflow-wrap: anywhere; }
+.vi-group p { margin: 0 0 8px; color: #b7c3c8; }
+.vi-group .vi-member { display: flex; gap: 10px; align-items: center; justify-content: space-between; border-top: 1px solid #ffffff26; padding: 6px 0; overflow-wrap: anywhere; }
+.vi-member small { display: block; color: #fac076; }
+.vi-group .vi-member:has(button) { padding-block: 0; }
+.vi-group .vi-member button { background: transparent; color: #fac076; }
+.vi-group label { display: block; cursor: pointer; }
+.vi-group input[type=text] { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px; color: white; background: #10171a; border: 1px solid #788589; border-radius: 8px; min-height: 44px; font: 16px system-ui, sans-serif; }
+.vi-group .vi-flag { display: flex; min-height: 44px; align-items: center; gap: 8px; }
+.vi-group input[type=checkbox] { margin: 0; width: 20px; height: 20px; accent-color: #fac076; }
+.vi-group .vi-warning { color: #ffd187; }
+.vi-group footer span { color: #b7c3c8; }
+.vi-group:has(form) { max-height: min(82dvh, 340px); }
+@media (min-height: 750px) {
+  .vi-group:has(.vi-member button) { max-height: min(38dvh, 360px); }
+}
+html:not(.phone) .vi-group { bottom: 46px; max-height: 46vh; }

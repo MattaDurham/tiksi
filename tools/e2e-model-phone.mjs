@@ -624,16 +624,14 @@ async function no3dChecks(browser, say) {
   say('a MODEL that cannot open says so');
 }
 
-async function serviceChecks(browser, say) {
-  const context = await browser.newContext(iphone);
-  const page = await context.newPage(), errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+async function openBasin(page) {
   await page.goto(url + '/#/budget');
   await page.locator('#btn-file').waitFor({ state: 'attached' });
   await page.evaluate(async () => {
     const s = await import('/js/store.js');
     s.ws.data = s.emptyWorkspace();
     const p = s.propertyTemplate('Service check');
+    p.walls.push({ id: 'east', name: 'East wall', level: p.levels[0].id, ax: -2, ay: -1, bx: 2, by: -1, height: 3, thickness: .12 });
     p.fixtures.push({ id: 'basin', kind: 'bath', subtype: 'vanity', level: p.levels[0].id,
       x: 0, y: 0, w: 2, d: 1, y0: 0, h: 1, rot: 0 });
     p.serviceRuns = [
@@ -659,8 +657,16 @@ async function serviceChecks(browser, say) {
     s.ws.data = s.tidiedCopy(s.ws.data);
     location.hash = '#/model';
   });
+  await page.locator('canvas.v-canvas').waitFor();
+  await settled(page, 'fixture');
+}
+
+async function serviceChecks(browser, say) {
+  const context = await browser.newContext(iphone);
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await openBasin(page);
   const canvas = page.locator('canvas.v-canvas'), panel = page.locator('.v-trace');
-  await canvas.waitFor(); await settled(page, 'fixture');
   const box = await canvas.boundingBox();
   const card = page.locator('.v-inspect');
   async function hold(cancel) {
@@ -696,6 +702,58 @@ async function serviceChecks(browser, say) {
   assert.match(await card.innerText(), /Not identified/);
   assert.equal(await card.getByText('Change product').count(), 0);
   assert.equal(await page.locator('.v-trace.open').count(), 0);
+  const button = name => card.getByRole('button', { name, exact: true });
+  const groups = () => page.evaluate(async () => (await import('/js/store.js')).activeProperty().componentGroups);
+  const tapAt = y => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height * y);
+  await button('Add').tap();
+  assert.equal(await button('Group').isDisabled(), true);
+  await tapAt(.5); // deselect the linked fixture without tracing it
+  assert.match(await card.innerText(), /0 selected/);
+  await tapAt(.5);
+  await tapAt(.2);
+  assert.deepEqual(errors, []);
+  assert.match(await card.innerText(), /2 selected/);
+  assert.match(await card.innerText(), /East wall/);
+  assert.equal(await page.locator('.v-trace.open').count(), 0);
+  assert.ok(await viewer(page, 'return v.selectionState().outlined') >= 2);
+  await button('Group').tap();
+  await card.getByLabel('Group name').fill('   ');
+  assert.equal(await button('Save group').isDisabled(), true);
+  await button('Cancel').tap();
+  assert.match(await card.innerText(), /2 selected/);
+  await button('Close').tap();
+  assert.deepEqual(await groups(), []);
+  assert.equal(await viewer(page, 'return v.selectionState().outlined'), 0);
+  await hold();
+  await button('Add').tap();
+  await tapAt(.2);
+  await button('Group').tap();
+  await card.getByLabel('Group name').fill('East wall and basin');
+  await card.getByLabel('Mark for demolition').check();
+  await button('Save group').tap();
+  assert.deepEqual(errors, []);
+  assert.match(await card.innerText(), /Marked for demolition/);
+  const [saved] = await groups();
+  assert.deepEqual(saved.members.map(m => m.kind), ['fixture', 'wall']);
+  assert.equal(saved.demolition, true);
+  await button('Close').tap();
+  await page.locator('.fd-menu').tap();
+  await page.locator('.fd-panel [data-act=group]').tap();
+  assert.match(await card.innerText(), /East wall and basin/);
+  assert.ok(await viewer(page, 'return v.selectionState().outlined') >= 2);
+  await button('Edit group').tap();
+  await button('Update group').tap();
+  await card.getByLabel('Group name').fill('Revised group');
+  await button('Save group').tap();
+  assert.equal((await groups())[0].id, saved.id);
+  await button('Close').tap();
+  await hold();
+  await button('Revised group · Demolition').tap();
+  page.once('dialog', dialog => dialog.accept());
+  await button('Ungroup').tap();
+  assert.deepEqual(await groups(), []);
+  assert.deepEqual(errors, []);
+  await hold();
   await card.getByText('Trace services').tap();
   assert.equal(await card.count(), 0);
   await panel.getByText('Done').tap();
@@ -743,7 +801,21 @@ async function serviceChecks(browser, say) {
   assert.equal(await card.count(), 0);
   assert.deepEqual(errors, []);
   await context.close();
-  say('hold inspects, a proposed fixture accepts a match, and tap traces a service until Done');
+  const desk = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  desk.on('pageerror', e => errors.push(e.message));
+  await desk.addInitScript(() => localStorage.setItem('tiksi.onScreen.v1', '{"all":true}'));
+  await openBasin(desk);
+  const desktop = await desk.locator('canvas.v-canvas').boundingBox();
+  const click = y => desk.mouse.click(desktop.x + desktop.width / 2, desktop.y + desktop.height * y);
+  await click(.5);
+  await desk.locator('.inspector').getByRole('button', { name: 'Add', exact: true }).click({ timeout: 5000 });
+  await click(.24);
+  assert.match(await desk.locator('.vi-group').innerText(), /2 selected/);
+  await desk.keyboard.press('Escape');
+  assert.equal(await desk.locator('.vi-group').count(), 0);
+  assert.deepEqual(errors, []);
+  await desk.close();
+  say('hold inspects, Add groups mixed components for demolition, proposed matches and tap-to-trace still work');
 }
 
 async function allChecks(browser, engine) {
