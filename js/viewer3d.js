@@ -75,9 +75,11 @@ import { attachSketchupNavigation } from './sketchup-nav.js';
 import { diskWorkspace } from './disk-workspace.js';
 import { ModelBatches } from './model-batch.js';
 import { ModelMirrors } from './model-mirrors.js';
+import { fieldInspector } from './field-inspector.js';
+import { slotForMaterial } from './model-materials.js';
 import { componentKeyOf, isInstanceNode } from './model-components.js';
 import { obstacleKind, wallClearances, applyAutoClearances, dropAutoClearances } from './trim-obstacles.js';
-import { modelObjectTree, objectForClick, objectBelow, objectOffset, setObjectOffset, applyPartOffsets, objectBox, sameComponent } from './model-objects.js';
+import { modelObjectTree, objectChain, objectForClick, objectBelow, objectOffset, setObjectOffset, applyPartOffsets, objectBox, sameComponent } from './model-objects.js';
 import { renderObjectList, showListTab, revealInList, objectThing, hiddenState } from './object-list.js';
 import { TRIM_STYLES, trimTemplate, swapTrimProduct, swapWainscot, setFrameLayout, setTrimY, trimExtent, trimStyle, trimProduct, trimLabel, isField, roomFaces,
   boardPart, boardBox, placeBoard, removeBoard, copyBoard, restoreBoard, restoreAllBoards, boardName, boardPlace, boardChanges } from './trims.js';
@@ -118,6 +120,7 @@ let cameraRoot = null, positionRoot = null;   // photo cameras and numbered phot
 let prop = null;
 let selection = null;          // {kind:'wall'|'room'|'opening'|'scan'|'pin'|'note', id}
 let serviceTrace = null;
+let inspection = null, holdTimer = 0;
 let selectionVersion = 0;      // late mount focus must not replace a newer user selection
 let tagPicks = [];             // tag keys (tags.js) of the selected objects; Shift-click adds more
 // The selected objects one by one: { key, keys (the tag keys it covers), scanId (its model, or
@@ -2366,17 +2369,130 @@ function pick(e, opts) {
     const n = h.face ? h.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(h.object.matrixWorld)) : new THREE.Vector3(0, 1, 0);
     if (opts.trace && o.userData.kind === 'scan' && serviceTrace?.ignore(o.userData.id)) continue;
     const part = o.userData.kind === 'scan' ? partKeyForObject(o, h.object) : null;
-    return { kind: o.userData.kind, id: o.userData.id, point: h.point, normal: n, object: o, wallId: o.userData.wallId, faceId: o.userData.faceId, cap: !!o.userData.cap, part, mesh: h.object, face: h.faceIndex };
+    return { kind: o.userData.kind, id: o.userData.id, point: h.point, normal: n, object: o, wallId: o.userData.wallId, faceId: o.userData.faceId, cap: !!o.userData.cap, part, mesh: h.object, materialIndex: h.face?.materialIndex || 0, face: h.faceIndex };
   }
   return null;
 }
 
+function canInspect() {
+  return fieldLayout() && !clientMode && !besideMode && tool === 'select' && !match && !walkLocked &&
+    !markup?.isOn() && !secMove.dragging && !secTurn.dragging;
+}
+function cancelHold() {
+  if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
+}
+function cancelFieldPress() {
+  if (holdTimer) { cancelHold(); pressed = dragLook = null; }
+}
+function dismissInspection() {
+  cancelFieldPress();
+  if (inspection) setSelection(null);
+}
+
+function hitMaterial(hit, record) {
+  const { mesh, materialIndex: i } = hit;
+  const drawn = Array.isArray(mesh.material) ? mesh.material[i] : mesh.material;
+  if (hit.kind !== 'scan') {
+    const fallback = hit.kind === 'ceiling' ? record.ceilingMaterial : hit.kind === 'fixture' ? mesh.userData.finish :
+      mesh.userData.baseSide ? 'mat-trim' : record.material;
+    const id = drawn?.userData?.materialId || fallback;
+    return materialById(id) || null;
+  }
+  const root = hit.object.userData.inner, source = mesh.userData.sourceMaterials?.[i] || drawn;
+  const slot = root?.userData.modelMaterials && slotForMaterial(root, source);
+  const bound = slot && materialById(record.materialBindings?.[slot.key]);
+  return bound || { name: source?.name, ...(slot && record.materialIdentities?.[slot.key]) };
+}
+
+// Only a single board's own axes are useful for guessing stock. Rotating a board
+// enlarges its world bounds, and a cabinet or a wall can contain many boards.
+function boardSection(object, mesh) {
+  if (object.meshes.length !== 1 || !/\b(board|batten|stud|joist|plank|rail|stile|lumber)\b/i.test(object.name.replace(/_/g, ' '))) return;
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const axes = mesh.geometry.boundingBox.getSize(new THREE.Vector3());
+  const [t, w, length] = axes.multiply(new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld)).toArray().sort((a, b) => a - b);
+  if (length > w) return [t, w];
+}
+
+function inspectAt(e) {
+  retryPickIndex();
+  inspectHit(pick(e, { trace: true }));
+}
+function inspectHit(hit, chosen) {
+  const list = { wall: 'walls', fixture: 'fixtures', trim: 'trims', room: 'rooms', ceiling: 'rooms', opening: 'openings', scan: 'scans' };
+  const record = hit && prop[list[hit.kind]]?.find(x => x.id === hit.id);
+  if (!record) { dismissInspection(); return; }
+  if (serviceTrace?.open) serviceTrace.close();
+  const { kind, id } = hit;
+  const key = hit.part || planKey(kind, id);
+  const item = { key, kind, record, material: hitMaterial(hit, record) };
+  const board = boardOfHit(hit);
+  const { baseSide, baseDetail, role } = hit.mesh.userData;
+  if (kind === 'fixture') item.role = role;
+  if (kind === 'scan') {
+    const chain = objectChain(modelObjectTree(hit.object), hit.mesh);
+    // Start at the closest identified part or component. The picker can also
+    // reach its individual meshes and enclosing groups without a second raycast.
+    const o = chosen || chain.findLast(part => part.kind === 'component' ||
+      record.partProducts?.[part.key] || record.objectEvidence?.[part.key]?.product) || chain.at(-1);
+    if (o) {
+      if (chain.length > 1) item.parts = { chain, current: o, select: part => inspectHit(hit, part) };
+      pickThing(objectThing(id, o), false);
+      item.name = o.name;
+      item.box = objectBox(o).getSize(new THREE.Vector3());
+      item.section = boardSection(o, hit.mesh);
+      const linked = record.partProducts?.[o.key];
+      const component = o.kind === 'component' && record.componentProducts?.[componentKeyOf(o.nodes[0])];
+      item.identity = { ...(component || {}), ...record.objectEvidence?.[o.key] };
+      if (linked) item.identity.product = { productId: linked };
+    } else {
+      pickThing(thingForHit(hit, false), false);
+      item.identity = record;
+    }
+  } else if (board) {
+    selectBoard(id, board);
+    item.board = selectedBoard()?.part;
+  } else if (kind === 'wall' && baseSide) {
+    item.base = baseDetail;
+    item.identity = record[baseSide > 0 ? 'baseboardPos' : 'baseboardNeg'] || {};
+    setSelection({ kind, id, baseSide });
+  } else if (kind === 'wall') setSelection({ kind, id });
+  else pickThing(thingForHit(hit, false), false);
+  const runs = serviceTrace?.choicesFor(key) || [];
+  // Service photos can be at the far end of a run. Keep those in the trace panel.
+  const photoIds = (item.identity || record).photoIds;
+  const ids = new Set(Array.isArray(photoIds) ? photoIds : []);
+  item.photos = prop.photos.filter(ph => ids.has(ph.id) || (kind !== 'scan' && !baseSide && ph.elementIds?.includes(id)));
+  inspection = fieldInspector(wrapEl, prop, item, {
+    close: dismissInspection, photo: openLightbox,
+    frame() {
+      const meshes = passes.outline.selectedObjects;
+      if (!meshes.length) return frameThings(picked);
+      const box = new THREE.Box3();
+      for (const mesh of meshes) box.expandByObject(mesh);
+      frameBox(box);
+    },
+    trace: runs.length ? () => { dismissInspection(); serviceTrace.hit(key); } : null,
+  });
+}
+
 function onPointerDown(e) {
+  cancelFieldPress();
+  if (fieldLayout() && e.isPrimary === false) { pressed = dragLook = null; return; }
   closeContextMenu();
   // A right-click (Ctrl-click on a Mac) that does not drag opens the menu on release; a drag pans.
   rightPress = (e.button === 2 || (e.button === 0 && e.ctrlKey)) && mode !== 'walk' ? { x: e.clientX, y: e.clientY } : null;
   if (e.button !== 0 || rightPress) { pressed = null; return; }
   pressed = { x: e.clientX, y: e.clientY };
+  if (canInspect() && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+    const start = pressed;
+    holdTimer = setTimeout(() => {
+      holdTimer = 0;
+      if (pressed !== start || !canInspect()) return;
+      pressed = dragLook = walkClick = null;
+      inspectAt({ clientX: start.x, clientY: start.y });
+    }, 500);
+  }
   // FIELD OF VIEW: the press starts a drag that widens or narrows the view (lens.js).
   if (tool === 'fov' && !match && e.isPrimary !== false) {
     fovDrag = { y: e.clientY, vfov: camera.fov, parallel };
@@ -2386,6 +2502,7 @@ function onPointerDown(e) {
   if (mode === 'walk' && !walkLocked) dragLook = { x: e.clientX, y: e.clientY };
 }
 function onPointerUp(e) {
+  cancelHold();
   const rp = rightPress; rightPress = null;
   if (rp) { if (Math.hypot(e.clientX - rp.x, e.clientY - rp.y) <= 5) openContextMenu(e); return; }
   const p = pressed; pressed = null; dragLook = null;
@@ -2393,6 +2510,7 @@ function onPointerUp(e) {
   // A press on a section handle moved or turned a plane; it is not a click on the model.
   if (!p || e.button !== 0 || secMove.dragging || secTurn.dragging || performance.now() - secDragAt < 80) return;
   if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return;      // it was a drag, not a click
+  dismissInspection();
   // While marking up, a tap or click on the view is the markup's (or nobody's), never a selection.
   if (markup && markup.takesClicks()) return;
   if (mode === 'walk') {
@@ -2568,6 +2686,10 @@ function selectedModelObject() {
 }
 let hoverPending = false;
 function onPointerMove(e) {
+  if (holdTimer && pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 7) {
+    cancelHold();
+    pressed = null;
+  }
   if (fovDrag) {
     const h = wrapEl ? wrapEl.clientHeight : 0, dy = e.clientY - fovDrag.y;
     // From PARALLEL, a drag down brings the sides back at the angle the camera has.
@@ -2683,7 +2805,12 @@ function updateOutlineTargets() {
   const selMeshes = [];
   const board = boardMark('sel', selection && selection.kind === 'trim' ? selection.id : null, selection && selection.board);
   if (board) selMeshes.push(board);
-  else if (sel && selection.kind !== 'scan') sel.traverse(o => { if (o.isMesh && !(o.userData && o.userData.glass) && !(o.userData && o.userData.boardKey)) selMeshes.push(o); });
+  else if (fieldLayout() && selection?.kind === 'wall') {
+    modelGroup.traverse(o => {
+      if (o.isMesh && o.userData.kind === 'wall' && o.userData.id === selection.id &&
+          (!selection.baseSide || o.userData.baseSide === selection.baseSide)) selMeshes.push(o);
+    });
+  } else if (sel && selection.kind !== 'scan' && !(fieldLayout() && selection.tagKey?.startsWith('ceiling:'))) sel.traverse(o => { if (o.isMesh && !(o.userData && o.userData.glass) && !(o.userData && o.userData.boardKey)) selMeshes.push(o); });
   for (const key of tagPicks) {
     const o = objectForKey(key);
     if (o && o !== sel) o.traverse(m => { if (m.isMesh && !(m.userData && m.userData.glass)) selMeshes.push(m); });
@@ -2707,6 +2834,7 @@ function updateOutlineTargets() {
   }
 }
 function setSelection(sel, picks, things) {
+  inspection?.remove(); inspection = null;
   selectionVersion++;
   trimDesignMemo = null;
   const was = selection;
@@ -6084,7 +6212,7 @@ function renderEvidenceInspector() {
     try {
       setEvidence(record, 'geometry', section.querySelector('[data-evidence-status]').value, section.querySelector('[data-evidence-source]').value, section.querySelector('[data-evidence-note]').value);
       if (native) native.evidence = record.evidence;
-      if (object) { scan.objectEvidence ||= {}; scan.objectEvidence[object.key] = { evidence: record.evidence }; }
+      if (object) { scan.objectEvidence ||= {}; scan.objectEvidence[object.key] = { ...scan.objectEvidence[object.key], evidence: record.evidence }; }
       touch(); renderInspector(); requestRender(2);
     } catch (e) { section.querySelector('[data-evidence-error]').textContent = e.message; }
   };
@@ -6925,6 +7053,7 @@ function makeStandardViews() {
     + (r.skipped ? ' ' + r.skipped + ' did not fit: a property keeps 100 views.' : ''), r.skipped ? 'warn' : 'ok');
 }
 function goToView(id) {
+  dismissInspection();
   if (serviceTrace?.open) serviceTrace.close();
   const v = (prop.savedViews || []).find(x => x.id === id);
   if (!v) return;
@@ -7385,6 +7514,7 @@ function renderFovPanel() {
 }
 
 function setTool(next) {
+  dismissInspection();
   if (next !== 'select' && serviceTrace?.open) serviceTrace.close();
   if (next !== 'select') endMatch();
   if (next !== 'select' && markup && markup.isOn()) markup.setOn(false);
@@ -7448,6 +7578,7 @@ function onKeyDown(e) {
   if (besideMode && !keysHere) return;
   if (ctxMenu && e.code === 'Escape') { closeContextMenu(); e.preventDefault(); return; }
   if (markup && markup.key(e)) return;
+  if (e.code === 'Escape' && inspection && !document.querySelector('.v-lightbox')) { dismissInspection(); return; }
   if (e.code === 'Escape' && serviceTrace?.open && !document.querySelector('.v-lightbox')) { serviceTrace.close(); return; }
   if (mode === 'walk') {
     walkKeys[e.code] = true;
@@ -7633,6 +7764,8 @@ function openModel(root) {
   const c = renderer.domElement;
   c.addEventListener('pointerdown', onTrimPointerDown, true);
   c.addEventListener('pointerdown', onPointerDown);
+  for (const event of ['pointercancel', 'lostpointercapture', 'pointerleave']) c.addEventListener(event, cancelFieldPress);
+  window.addEventListener('blur', cancelFieldPress);
   c.addEventListener('pointerup', onPointerUp);
   c.addEventListener('pointermove', onPointerMove);
   c.addEventListener('pointerleave', onPointerLeave);
@@ -7927,6 +8060,7 @@ function rememberView() {
 }
 
 export function unmount() {
+  cancelHold(); inspection?.remove(); inspection = null;
   serviceTrace?.dispose(); serviceTrace = null;
   try { keepInView(); } catch (e) { console.warn('What shows was not kept in the view:', e); }
   try { rememberView(); } catch (e) { console.error(e); }
@@ -7949,6 +8083,8 @@ export function unmount() {
     const c = renderer.domElement;
     c.removeEventListener('pointerdown', onTrimPointerDown, true);
     c.removeEventListener('pointerdown', onPointerDown);
+    for (const event of ['pointercancel', 'lostpointercapture', 'pointerleave']) c.removeEventListener(event, cancelFieldPress);
+    window.removeEventListener('blur', cancelFieldPress);
     c.removeEventListener('pointerup', onPointerUp);
     c.removeEventListener('pointermove', onPointerMove);
     c.removeEventListener('pointerleave', onPointerLeave);
@@ -8074,6 +8210,7 @@ export function fieldState() {
   };
 }
 export function fieldAction(kind, id, value) {
+  dismissInspection();
   if (!scene || !prop) return;
   if (kind === 'trace') { serviceTrace?.choose(id); return; }
   if (kind === 'mode') setMode(id);

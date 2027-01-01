@@ -168,6 +168,10 @@ The left pane holds MODEL's views, tools and switches, in groups that fold to th
 
 ### Trace services in 3D
 
+In the phone layout of **MODEL**, hold still on an object or surface for half a second to select it. The bottom card shows the part, modeled size and finish where available. Scroll for product evidence, possible stock sizes and proposed matches. For nested parts, use the list to switch between a part and its assembly. A scan with no separate parts can only be selected as a whole. Use **Frame** for a closer look, **Trace services** for linked runs or **Done** to clear the selection. Drag or pinch to navigate.
+
+On a proposed fixture, **Change product** lets you choose a reference from the product library. **Apply** saves that proposal separately and keeps the modeled shape and dimensions. Verify fit before ordering.
+
 When a property has mapped service runs, tap a linked fixture in MODEL on a phone. On a computer, choose **Trace services** first, then click the fixture. You can also pick a run from the list to find equipment behind a wall or outside the current view.
 
 The camera frames the run. Drag to orbit and use **Fit run** to see the whole path again. A fixture can have several connections. Choose one of the buttons below the run name to switch between them. **Photos** opens linked evidence where available. **Done** clears the highlight. Changing saved views clears it too.

@@ -54,3 +54,14 @@ test('an explicit zero-height section suppresses that side without suppressing i
   assert.ok(pts.length && pts.every(p => p[2] < -.06));
   near(Math.max(...pts.map(p => p[1])), .07);
 });
+
+test('phone picks identify the actual side and section of each recorded baseboard', () => {
+  const w = { ...wall, baseboardPos: { height: .1397, depth: .01905 }, baseboardNeg: { height: .09, depth: .012, profile: 'rounded' } };
+  const g = buildWallGroup(w, [], { walls: [w], rooms, wallHeight: 2.5 }, { matOpts: { transparent: true, opacity: .5 } });
+  const detail = side => g.children.find(m => m.userData.baseSide === side).userData.baseDetail;
+  near(detail(1).depth, .01905);
+  near(detail(1).height, .1397);
+  near(detail(-1).depth, .012);
+  assert.equal(detail(-1).profile, 'rounded');
+  disposeBuilt(g);
+});

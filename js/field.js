@@ -369,7 +369,7 @@ function render() {
         <button type="button" class="fd-chip" data-act="load-scan" data-id="${escapeHtml(s.id)}">Load anyway</button></div>`).join('');
     // The lens: iPhone 17 Pro 0.5x, 1x and 2x, so the view frames the model as its pictures do.
     const lenses = (st.lenses || []).map(l => `<button type="button" class="fd-seg ${l.on ? 'on' : ''}" aria-pressed="${l.on}" data-act="lens" data-id="${escapeHtml(l.id)}">${escapeHtml(l.label)}</button>`).join('');
-    model = section('View', `<div class="fd-segs" role="group" aria-label="How to move">${modes}</div><div class="fd-chips">${cams}</div>${lenses ? `<div class="fd-segs" role="group" aria-label="Lens" style="margin-top:8px">${lenses}</div>` : ''}`)
+    model = section('View', `<p>Hold an object or surface for details. Tap a connected fixture to trace its services.</p><div class="fd-segs" role="group" aria-label="How to move">${modes}</div><div class="fd-chips">${cams}</div>${lenses ? `<div class="fd-segs" role="group" aria-label="Lens" style="margin-top:8px">${lenses}</div>` : ''}`)
       + section('Measure', `<div class="fd-chips">${measure}</div>`)
       + section('Before and after', compare)
       + section('Too large for this device', tooLarge)

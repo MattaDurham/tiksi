@@ -164,6 +164,7 @@ export function mountServiceTrace(wrap, property, { frame, redraw, photo, object
   close();
   return {
     choose,
+    choicesFor(key) { return byKey.get(key) || []; },
     // Transparent annotation sheets cover the entire image, including the empty pixels.
     ignore(id) { return guides.has(id) || (!!active && hide.has(id)); },
     mask(models) {
