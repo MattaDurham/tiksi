@@ -808,7 +808,9 @@ async function serviceChecks(browser, say) {
   const desktop = await desk.locator('canvas.v-canvas').boundingBox();
   const click = y => desk.mouse.click(desktop.x + desktop.width / 2, desktop.y + desktop.height * y);
   await click(.5);
-  await desk.locator('.inspector').getByRole('button', { name: 'Add', exact: true }).click({ timeout: 5000 });
+  // Outlining a selection can take several frames on the software renderer.
+  await settled(desk, 'desktop fixture selected');
+  await desk.locator('.inspector').getByRole('button', { name: 'Add', exact: true }).click();
   await click(.24);
   assert.match(await desk.locator('.vi-group').innerText(), /2 selected/);
   await desk.keyboard.press('Escape');
