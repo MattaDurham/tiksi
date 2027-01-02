@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 globalThis.indexedDB = { open() { throw new Error('no IndexedDB under Node'); } };
 const store = await import('../js/store.js');
-const { mirrorSpec, mergeMirror, syncedState, specSignature, mirrorFileName, sketchupImageBytes, wallSig, elementState, syncMirror } = await import('../js/sketchup-mirror.js');
+const { mirrorSpec, mergeMirror, syncedState, specSignature, mirrorFileName, sketchupImageBytes, wallSig, elementState, syncMirror, pruneBeforeSync } = await import('../js/sketchup-mirror.js');
 
 function room() {
   const p = store.propertyTemplate('Synthetic room');
@@ -713,4 +713,15 @@ test('a group moved onto the other half of its tag in SketchUp changes its phase
   Object.assign(again.walls.find(w => w.id === 'w-e'), { tag: 'Walls_p', wroteTag: 'Walls_e' });
   mergeMirror(p, again, syncedState(p));
   assert.equal(p.phaseOf['wall:w-e'], undefined);
+});
+
+test('old before-sync copies are cleared, keeping the newest three and the last of each day', async () => {
+  const at = (day, n) => new Date(2026, 2, day, 12, 0, n).getTime();
+  const copy = (stamp, stem = 'House') => stem + '.before-sync-' + stamp + '.skp';
+  const first = [0, 1, 2].map(n => copy(at(2, n))), second = [0, 1, 2, 3].map(n => copy(at(3, n)));
+  second.push(copy(at(3, 4) + '000000'));   // stamped by the server, in nanoseconds
+  const others = ['House.skp', copy(at(2, 0), 'House V2'), 'House.before-sync-notes.skp'];
+  const files = new Map([...second, ...others, ...first].map(n => [n, { kind: 'file' }]));
+  await pruneBeforeSync({ entries: async function* () { yield* [...files]; }, removeEntry: async n => { files.delete(n); } }, 'House.skp');
+  assert.deepEqual([...files.keys()].sort(), [first[2], ...second.slice(2), ...others].sort());
 });

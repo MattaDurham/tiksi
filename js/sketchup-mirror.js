@@ -783,6 +783,22 @@ export async function mirrorChangedOnDisk(folder, entry) {
   return !!got && (got.file.lastModified !== ms.mtime || got.file.size !== ms.size);
 }
 
+// Clears superseded before-sync copies, keeping the newest few and the last of each local day
+// (the same rule as prune_before_sync in server/workspace.py).
+export async function pruneBeforeSync(folder, name, newest = 3) {
+  if (!folder.entries || !folder.removeEntry) return;
+  const prefix = name.replace(/\.skp$/i, '') + '.before-sync-', copies = [];
+  for await (const [file, handle] of folder.entries()) {
+    const digits = handle.kind === 'file' && file.startsWith(prefix) && /^(\d{13}|\d{19})\.skp$/.exec(file.slice(prefix.length))?.[1];
+    if (digits) copies.push({ file, at: Number(digits.slice(0, 13)), stamp: BigInt(digits.padEnd(19, '0')) });
+  }
+  copies.sort((a, b) => a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0);
+  const keep = new Set(copies.slice(-newest).map(c => c.file)), days = new Map();
+  for (const c of copies) days.set(new Date(c.at).toDateString(), c.file);
+  for (const file of days.values()) keep.add(file);
+  for (const c of copies) if (!keep.has(c.file)) await folder.removeEntry(c.file);
+}
+
 // One round for one property: read a .skp saved elsewhere, merge it, then write the mirror
 // if Tiksi's side is ahead. `entry` is the folder record of the property (files.js); its
 // `mirror` field keeps { file, mtime, size, sig, underlays, synced, report, warnings, at }.
@@ -837,6 +853,7 @@ export async function syncMirror(folder, prop, entry, write, materials) {
     if (got && !folder.preservesMirrorVersions) await write(await folder.getFileHandle(name.replace(/\.skp$/i, '') + '.before-sync-' + Date.now() + '.skp', { create: true }), new Blob([await got.file.arrayBuffer()]));
     const handle = got ? got.handle : await folder.getFileHandle(name, { create: true });
     await write(handle, new Blob([bytes]));
+    if (got && !folder.preservesMirrorVersions) await pruneBeforeSync(folder, name).catch(e => console.warn('Old SketchUp copies were not cleared', e));
     const f = await handle.getFile();
     Object.assign(ms, { file: name, mtime: f.lastModified, size: f.size, sig, at: Date.now(), warnings: spec.warnings.slice(0, 10) });
     ms.underlays = Object.fromEntries(spec.underlays.map(u => [u.level, u.sig]));
