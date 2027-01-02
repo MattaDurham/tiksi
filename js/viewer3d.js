@@ -2596,6 +2596,7 @@ function inspectHit(hit, chosen) {
   const ids = new Set(Array.isArray(photoIds) ? photoIds : []);
   item.photos = prop.photos.filter(ph => ids.has(ph.id) || (kind !== 'scan' && !baseSide && ph.elementIds?.includes(id)));
   const member = selectionMember(selection, item.name);
+  item.member = member;
   const groups = (prop.componentGroups || []).filter(g => member && g.members.some(m => memberKey(m) === memberKey(member)));
   inspection = fieldInspector(wrapEl, prop, item, {
     close: dismissInspection, photo: openLightbox, frame: frameInspection,
@@ -2675,7 +2676,12 @@ function onPointerUp(e) {
     if (serviceTrace.hit(key)) return;
   }
   if (fieldLayout() && hit.kind === 'note') { setSelection(null); openNoteEditor({ note: noteById(hit.id), at: { x: e.clientX, y: e.clientY } }); return; }
-  if (fieldLayout() && hit.kind !== 'pin') { setSelection(null); return; }
+  if (fieldLayout() && hit.kind !== 'pin') {
+    // Keep mapped taps for tracing. An ordinary tap selects the same part as a hold.
+    if (canInspect() && !serviceTrace?.open) inspectHit(hit);
+    else setSelection(null);
+    return;
+  }
   if (hit.kind === 'pin') { setSelection({ kind: 'pin', id: hit.id }); const ph = photoById(prop, hit.id); if (ph && ph.kind === 'document') flyToSheet(hit.id); else openLightbox(hit.id); return; }
   if (hit.kind === 'camera') { startMatch(hit.id); return; }
   if (hit.kind === 'position') { setSelection({ kind: 'position', id: hit.id }); return; }
@@ -3893,7 +3899,7 @@ export function redo() { if (markup && markup.isOn()) markup.redo(); else restor
 // itself is the same object). The drawn building is rebuilt from them where that is all it
 // takes: the camera, the mode and the loaded scans stay. False when the page must be rebuilt.
 const REDRAWN_FIELDS = new Set(['walls', 'openings', 'rooms', 'fixtures', 'trims', 'levels', 'activeLevelId']);
-const UNDRAWN_FIELDS = new Set(['componentGroups', 'name', 'address', 'notes', 'onePager', 'researchSession', 'documents', 'docSets']);
+const UNDRAWN_FIELDS = new Set(['componentGroups', 'componentInstructions', 'name', 'address', 'notes', 'onePager', 'researchSession', 'documents', 'docSets']);
 // Markups are drawn by their own layer, which only has to be told to look again.
 const LAYER_FIELDS = new Set(['markups']);
 export function sharedChange(keys) {

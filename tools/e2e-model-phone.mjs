@@ -632,6 +632,7 @@ async function openBasin(page) {
     s.ws.data = s.emptyWorkspace();
     const p = s.propertyTemplate('Service check');
     p.walls.push({ id: 'east', name: 'East wall', level: p.levels[0].id, ax: -2, ay: -1, bx: 2, by: -1, height: 3, thickness: .12 });
+    p.openings.push({ id: 'entry', name: 'Entry door', type: 'door', wallId: 'east', t: .15, width: .86, height: 2.03, doorState: 'closed' });
     p.fixtures.push({ id: 'basin', kind: 'bath', subtype: 'vanity', level: p.levels[0].id,
       x: 0, y: 0, w: 2, d: 1, y0: 0, h: 1, rot: 0 });
     p.serviceRuns = [
@@ -652,6 +653,7 @@ async function openBasin(page) {
     p.scans.push({ id: 'rack', name: 'Storage', format: 'glb', kind: 'mesh', pos: [0,0,0], rot: [0,0,0], scale: 1, visible: true,
       componentProducts: { 'def:rack': { brand: 'Sample', status: 'likely' } } });
     p.savedViews.push({ id: 'rack-view', name: 'Storage', camera: { position: [4,.5,2], target: [4,.5,0], fov: 55 } });
+    p.savedViews.push({ id: 'door-view', name: 'Entry', camera: { position: [-1.4,1,1], target: [-1.4,1,-1], fov: 55 } });
     p.openingView = { id: 'basin-view', aspect: 1 };
     s.ws.data.properties.push(p); s.ws.data.settings.activePropertyId = p.id;
     s.ws.data = s.tidiedCopy(s.ws.data);
@@ -789,12 +791,52 @@ async function serviceChecks(browser, say) {
   assert.match(await card.innerText(), /Example One/);
   await card.getByText('Done').tap();
   assert.equal(await card.count(), 0);
+  await viewer(page, "v.fieldAction('view', 'door-view')");
+  await settled(page, 'door');
+  await tapAt(.5);
+  assert.match(await card.innerText(), /Entry door/);
+  const instructions = () => page.evaluate(async () => (await import('/js/store.js')).activeProperty().componentInstructions);
+  const input = card.getByRole('textbox', { name: 'Instructions' });
+  const note = 'Repaint this door.\nKeep the <brass> hardware.';
+  await button('Instructions').tap();
+  await input.fill(note);
+  await button('Save').tap();
+  const [entry] = await instructions();
+  assert.equal(entry.member.kind, 'opening');
+  assert.equal(entry.member.recordId, 'entry');
+  assert.equal(entry.action, '');
+  assert.equal(entry.text, note);
+  await button('Demolish').tap();
+  assert.equal(await button('Demolish').getAttribute('aria-pressed'), 'true');
+  await button('Replace').tap();
+  assert.equal(await button('Demolish').getAttribute('aria-pressed'), 'false');
+  assert.equal((await instructions())[0].action, 'replace');
+  await button('Done').tap();
+  await hold();
+  assert.equal(await button('Replace').getAttribute('aria-pressed'), 'true');
+  assert.equal(await card.locator('.vi-instructions').textContent(), note);
+  await button('Instructions').tap();
+  assert.equal(await input.inputValue(), note);
+  await input.fill('discard me');
+  await button('Cancel').tap();
+  await button('Replace').tap();
+  assert.deepEqual(await instructions(), [entry]);
+  await button('Instructions').tap();
+  await input.fill('');
+  await button('Save').tap();
+  assert.deepEqual(await instructions(), []);
   await viewer(page, "v.fieldAction('view', 'rack-view')");
   await settled(page, 'rack');
   await hold();
   assert.deepEqual(errors, []);
   assert.match(await card.innerText(), /Likely match/);
+  await button('Replace').tap();
   await card.getByLabel('Select part or assembly').selectOption({ label: 'Board' });
+  assert.equal(await button('Replace').getAttribute('aria-pressed'), 'false');
+  await button('Demolish').tap();
+  const parts = await instructions();
+  assert.deepEqual(parts.map(e => e.action), ['replace', 'demolish']);
+  assert.notEqual(parts[0].member.objectKey, parts[1].member.objectKey);
   assert.match(await card.innerText(), /2×4/);
   assert.doesNotMatch(await card.innerText(), /Likely match/);
   await viewer(page, "v.fieldAction('view', 'basin-view')");
