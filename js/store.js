@@ -12,6 +12,7 @@ import { normalizeDocSets } from './doc-sets.js';
 import { reserveOpeningMarks } from './opening-schedule.js';
 import { normalizeTags } from './tags.js';
 import { syncProgramTags } from './program-tags.js';
+import { normalizeComponentGroups } from './component-groups.js';
 import { normalizeSavedViews } from './saved-views.js';
 import { isPictureRef, inlineBundlePictures } from './picture-assets.js';
 import { normalizeOnePager, emptyOnePager } from './one-pager-record.js';
@@ -573,7 +574,7 @@ export function propertyTemplate(name) {
     id: uid('prop'), name: name || 'New property', notes: '', wallHeight: 2.44,
     levels: [levelTemplate('lvl-0', 'Main level', 0, 2.44)], activeLevelId: 'lvl-0',
     walls: [], openings: [], rooms: [], fixtures: [], trims: [], scans: [], photos: [], notePins: [], videos: [], measurements: [], env: defaultEnv(), source: null,
-    photoPositions: [], positionCounter: 0, cameraSets: [], docSets: [], savedViews: [], markups: [], onePager: emptyOnePager(),
+    photoPositions: [], positionCounter: 0, cameraSets: [], docSets: [], savedViews: [], componentGroups: [], markups: [], onePager: emptyOnePager(),
   });
 }
 
@@ -896,6 +897,7 @@ function migrate(d) {
     normalizeTags(p);
     // Saved views (saved-views.js): MODEL's tabs, each a camera with its tags.
     normalizeSavedViews(p);
+    p.componentGroups = normalizeComponentGroups(p.componentGroups);
     // Markups (markups.js: ink and numbered notes drawn over MODEL and PLAN) are a list here and
     // nothing more; the markup layer tidies them when it loads, so a phone's first open of the
     // app does not download their code.

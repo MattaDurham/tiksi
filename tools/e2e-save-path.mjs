@@ -315,18 +315,32 @@ async function largeOriginalsGoInPiecesAndResume() {
   // 2. The third piece of the next one never arrives. The page asks the Mac how far it got and
   // sends only the rest: not one byte the Mac already has.
   pieces.length = 0; asks.length = 0;
-  let dropped = false;
+  let sentBefore = 0;
   await page.route('**/api/workspace/uploads/*', route => {
-    if (route.request().method() === 'PUT' && Number(route.request().headers()['x-upload-offset']) === 200000 && !dropped) { dropped = true; return route.abort(); }
+    if (route.request().method() === 'PUT' && Number(route.request().headers()['x-upload-offset']) === 200000 && !sentBefore) {
+      sentBefore = pieces.length;
+      return route.abort();
+    }
     return route.continue();
   });
-  await page.evaluate(() => window.addOriginal('resumed', 500000, 2));
-  await page.waitForFunction(() => /^NOT SAVED/.test(document.querySelector('#save-status').textContent), null, { timeout: 20000 });
-  const sentBefore = pieces.length;
-  assert.deepEqual(pieces.map(p => p.offset), [0, 100000, 200000], 'two pieces arrived and the third was lost on the way');
+  // A retry can finish between animation frames. Observe the status as it is
+  // written and split the request history at the abort, independent of polling.
+  await page.evaluate(async () => {
+    const line = document.querySelector('#save-status');
+    const observer = new MutationObserver(records => {
+      if (records.some(r => [...r.addedNodes].some(n => /^NOT SAVED/.test(n.textContent)))) {
+        window.sawInterruptedUpload = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(line, { childList: true });
+    await window.addOriginal('resumed', 500000, 2);
+  });
+  await page.waitForFunction(() => window.sawInterruptedUpload, null, { timeout: 20000 });
+  assert.deepEqual(pieces.slice(0, sentBefore).map(p => p.offset), [0, 100000, 200000], 'two pieces arrived and the third was lost on the way');
   await page.waitForFunction(SAVED, null, { timeout: 30000 });
   const second = pieces.slice(sentBefore);
-  assert.ok(asks.some(n => n >= sentBefore), 'the page asked the Mac how far the upload had got');
+  assert.ok(asks.includes(sentBefore), 'the page asked the Mac how far the upload had got before resuming');
   assert.equal(second[0].offset, 200000, 'and went on from the Mac\'s place, not from the first byte');
   assert.equal(second.reduce((n, p) => n + p.bytes, 0), 300000, 'sending only the 300 kB the Mac did not have');
   mac = await onTheMac();

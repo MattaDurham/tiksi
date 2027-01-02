@@ -170,6 +170,12 @@ The left pane holds MODEL's views, tools and switches, in groups that fold to th
 
 In the phone layout of **MODEL**, hold still on an object or surface for half a second to select it. The bottom card shows the part, modeled size and finish where available. Scroll for product evidence, possible stock sizes and proposed matches. For nested parts, use the list to switch between a part and its assembly. A scan with no separate parts can only be selected as a whole. Use **Frame** for a closer look, **Trace services** for linked runs or **Done** to clear the selection. Drag or pinch to navigate.
 
+To save a group, hold the first component and tap **Add**. On a computer, select the first piece or Shift-click several pieces, then choose **Add** in the inspector. Tap or click more pieces to add them. Selecting one again takes it out. Drag to change the view while selecting. **Close** discards the unsaved selection.
+
+With two or more pieces selected, choose **Group**, enter a name and choose **Save group**. **Mark for demolition** is optional. It flags the group for planning and leaves the pieces, project assignments, visibility, and estimate unchanged.
+
+Reopen a group from **Component groups** in the MODEL menu or from a member’s phone card. **Frame** brings visible members into view. **Edit group** lets you change the selection, name, or demolition flag. **Ungroup** removes the saved group and keeps the pieces.
+
 On a proposed fixture, **Change product** lets you choose a reference from the product library. **Apply** saves that proposal separately and keeps the modeled shape and dimensions. Verify fit before ordering.
 
 When a property has mapped service runs, tap a linked fixture in MODEL on a phone. On a computer, choose **Trace services** first, then click the fixture. You can also pick a run from the list to find equipment behind a wall or outside the current view.

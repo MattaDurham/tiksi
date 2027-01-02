@@ -75,7 +75,8 @@ import { attachSketchupNavigation } from './sketchup-nav.js';
 import { diskWorkspace } from './disk-workspace.js';
 import { ModelBatches } from './model-batch.js';
 import { ModelMirrors } from './model-mirrors.js';
-import { fieldInspector } from './field-inspector.js';
+import { groupMember, groupLabel, groupChange, memberKey, uniqueMembers, toggleMember, scanVersion } from './component-groups.js';
+import { fieldInspector, groupInspector } from './field-inspector.js';
 import { slotForMaterial } from './model-materials.js';
 import { componentKeyOf, isInstanceNode } from './model-components.js';
 import { obstacleKind, wallClearances, applyAutoClearances, dropAutoClearances } from './trim-obstacles.js';
@@ -2374,6 +2375,138 @@ function pick(e, opts) {
   return null;
 }
 
+// Named selections are separate from project assignment. A group may contain
+// several boards of one section, nested scan nodes and plan elements together.
+let grouping = null;
+let groupBoardCount = 0;
+
+function importedPart(hit, chain) {
+  const scan = pieceRecord(prop, 'scan', hit.id);
+  return chain.findLast(o => o.kind === 'component' ||
+    scan?.partProducts?.[o.key] || scan?.objectEvidence?.[o.key]?.product) || chain.at(-1);
+}
+function selectionMember(sel, name) {
+  if (!sel) return null;
+  const r = pieceRecord(prop, sel.kind === 'ceiling' ? 'room' : sel.kind, sel.id);
+  if (!r && sel.kind !== 'face') return null;
+  let label = name || r?.name;
+  if (sel.baseSide) label = 'Baseboard · ' + (label || 'Wall');
+  if (sel.kind === 'trim') {
+    const part = sel.board && boardPart(designNow().layout(r), sel.board);
+    label = part ? boardName(r, part) + ' · ' + trimLabel(r) : trimLabel(r);
+  }
+  if (sel.kind === 'fixture') label = fixtureLabel(r);
+  if (sel.kind === 'opening') label ||= r.mark || r.type;
+  if (sel.kind === 'room' || sel.kind === 'ceiling') {
+    const ceiling = sel.kind === 'ceiling' || sel.tagKey === planKey('ceiling', sel.id);
+    label = (ceiling ? 'Ceiling' : 'Floor') + (label ? ' · ' + label : '');
+  }
+  return groupMember(sel, label || sel.kind[0].toUpperCase() + sel.kind.slice(1), r);
+}
+function memberAt(e) {
+  retryPickIndex();
+  const hit = pick(e, { trace: true });
+  if (!hit) return null;
+  const { kind, id } = hit;
+  if (kind === 'scan') {
+    const o = importedPart(hit, objectChain(modelObjectTree(hit.object), hit.mesh));
+    return selectionMember({ kind, id, objectKey: o?.key }, o?.name);
+  }
+  if (kind === 'wall' && hit.faceId && !fieldLayout() && !hit.mesh.userData.baseSide)
+    return selectionMember({ kind: 'face', id: hit.faceId }, faceById(hit.faceId)?.label);
+  return selectionMember({ kind, id, board: boardOfHit(hit), baseSide: hit.mesh.userData.baseSide });
+}
+function frameInspection() {
+  const meshes = passes.outline.selectedObjects;
+  if (!meshes.length) return frameThings(picked);
+  const box = new THREE.Box3();
+  for (const mesh of meshes) box.expandByObject(mesh);
+  frameBox(box);
+}
+function showComponentGroup(members, original = null, editing = !original) {
+  if (clientMode || besideMode || !prop) return;
+  if (serviceTrace?.open) serviceTrace.close();
+  if (tool !== 'select') setTool('select');
+  setSelection(null);
+  grouping = { members: uniqueMembers(members), original, editing, unavailable: new Set() };
+  drawComponentGroup();
+}
+function openComponentGroup(id) {
+  const group = prop.componentGroups?.find(g => g.id === id);
+  if (group) showComponentGroup(group.members, structuredClone(group));
+}
+function changeComponentGroup(next) {
+  const { original } = grouping;
+  const result = groupChange(prop.componentGroups || [], original, next);
+  if (result.error) return result.error;
+  beginGeometryEdit(prop, next ? original ? 'edit component group' : 'group components' : 'ungroup components');
+  prop.componentGroups = result.groups;
+  touch();
+  if (next) openComponentGroup(next.id);
+  else dismissInspection();
+}
+function toggleGroupMember(m) {
+  if (!grouping?.editing || grouping.naming || !m) return;
+  grouping.members = toggleMember(grouping.members, m);
+  drawComponentGroup();
+}
+function drawComponentGroup() {
+  inspection?.remove();
+  updateOutlineTargets();
+  requestRender(2);
+  inspection = groupInspector(wrapEl, grouping, {
+    close: dismissInspection, frame: frameInspection, toggle: toggleGroupMember,
+    edit() { grouping.editing = true; drawComponentGroup(); },
+    back() { grouping.naming = false; drawComponentGroup(); },
+    save(name, demolition) {
+      return changeComponentGroup({ id: grouping.original?.id || uid('group'), name, demolition, members: grouping.members });
+    },
+    ungroup: () => changeComponentGroup(null),
+  });
+}
+function clearGroupBoards() {
+  while (groupBoardCount) boardMark('group' + --groupBoardCount, null, null);
+}
+function groupOutlines() {
+  const meshes = new Set(), walls = new Map();
+  grouping.unavailable.clear();
+  const collect = (m, o) => {
+    if (!o || !isVisibleChain(o) || o.userData.glass || o.userData.helper && !o.userData.boardKey) return;
+    meshes.add(o);
+    grouping.unavailable.delete(m);
+  };
+  let boards = 0;
+  for (const m of grouping.members) {
+    grouping.unavailable.add(m);
+    const id = m.recordId;
+    if (m.kind === 'wall') {
+      if (!walls.has(id)) walls.set(id, []);
+      walls.get(id).push(m);
+    } else if (m.kind === 'trim' && m.board) {
+      collect(m, boardMark('group' + boards++, id, m.board));
+    } else if (m.kind === 'scan' && m.objectKey) {
+      const wrapper = scanObjs[id];
+      if (!wrapper || scanVersion(pieceRecord(prop, 'scan', id)) !== m.asset) continue;
+      const o = modelObjectTree(wrapper).byKey.get(m.objectKey);
+      for (const mesh of o?.meshes || []) collect(m, mesh);
+    } else {
+      const object = m.kind === 'scan' ? scanObjs[id] : objectForKey(planKey(m.kind, id));
+      object?.traverse(o => { if (o.isMesh || o.isPoints) collect(m, o); });
+    }
+  }
+  // Room finishes are separate from the wall cap, and openings belong to
+  // their own selection even though their meshes are children of the wall.
+  if (walls.size) modelGroup?.traverse(o => {
+    if (!o.isMesh || o.userData.kind !== 'wall') return;
+    for (const m of walls.get(o.userData.id) || []) {
+      if (m.baseSide === o.userData.baseSide) collect(m, o);
+    }
+  });
+  while (groupBoardCount > boards) boardMark('group' + --groupBoardCount, null, null);
+  groupBoardCount = boards;
+  return [...meshes];
+}
+
 function canInspect() {
   return fieldLayout() && !clientMode && !besideMode && tool === 'select' && !match && !walkLocked &&
     !markup?.isOn() && !secMove.dragging && !secTurn.dragging;
@@ -2433,8 +2566,7 @@ function inspectHit(hit, chosen) {
     const chain = objectChain(modelObjectTree(hit.object), hit.mesh);
     // Start at the closest identified part or component. The picker can also
     // reach its individual meshes and enclosing groups without a second raycast.
-    const o = chosen || chain.findLast(part => part.kind === 'component' ||
-      record.partProducts?.[part.key] || record.objectEvidence?.[part.key]?.product) || chain.at(-1);
+    const o = chosen || importedPart(hit, chain);
     if (o) {
       if (chain.length > 1) item.parts = { chain, current: o, select: part => inspectHit(hit, part) };
       pickThing(objectThing(id, o), false);
@@ -2463,15 +2595,12 @@ function inspectHit(hit, chosen) {
   const photoIds = (item.identity || record).photoIds;
   const ids = new Set(Array.isArray(photoIds) ? photoIds : []);
   item.photos = prop.photos.filter(ph => ids.has(ph.id) || (kind !== 'scan' && !baseSide && ph.elementIds?.includes(id)));
+  const member = selectionMember(selection, item.name);
+  const groups = (prop.componentGroups || []).filter(g => member && g.members.some(m => memberKey(m) === memberKey(member)));
   inspection = fieldInspector(wrapEl, prop, item, {
-    close: dismissInspection, photo: openLightbox,
-    frame() {
-      const meshes = passes.outline.selectedObjects;
-      if (!meshes.length) return frameThings(picked);
-      const box = new THREE.Box3();
-      for (const mesh of meshes) box.expandByObject(mesh);
-      frameBox(box);
-    },
+    close: dismissInspection, photo: openLightbox, frame: frameInspection,
+    add: member && (() => showComponentGroup([member])),
+    groups: groups.map(g => ({ label: groupLabel(g), open: () => openComponentGroup(g.id) })),
     trace: runs.length ? () => { dismissInspection(); serviceTrace.hit(key); } : null,
   });
 }
@@ -2490,7 +2619,9 @@ function onPointerDown(e) {
       holdTimer = 0;
       if (pressed !== start || !canInspect()) return;
       pressed = dragLook = walkClick = null;
-      inspectAt({ clientX: start.x, clientY: start.y });
+      const at = { clientX: start.x, clientY: start.y };
+      if (grouping?.editing) toggleGroupMember(memberAt(at));
+      else inspectAt(at);
     }, 500);
   }
   // FIELD OF VIEW: the press starts a drag that widens or narrows the view (lens.js).
@@ -2510,6 +2641,10 @@ function onPointerUp(e) {
   // A press on a section handle moved or turned a plane; it is not a click on the model.
   if (!p || e.button !== 0 || secMove.dragging || secTurn.dragging || performance.now() - secDragAt < 80) return;
   if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return;      // it was a drag, not a click
+  if (grouping?.editing) {
+    if (!grouping.naming) toggleGroupMember(memberAt(e));
+    return;
+  }
   dismissInspection();
   // While marking up, a tap or click on the view is the markup's (or nobody's), never a selection.
   if (markup && markup.takesClicks()) return;
@@ -2815,7 +2950,7 @@ function updateOutlineTargets() {
     const o = objectForKey(key);
     if (o && o !== sel) o.traverse(m => { if (m.isMesh && !(m.userData && m.userData.glass)) selMeshes.push(m); });
   }
-  passes.outline.selectedObjects = selMeshes;
+  passes.outline.selectedObjects = grouping ? groupOutlines() : selMeshes;
   const hov = hoverTarget && hoverTarget !== sel ? hoverTarget : null;
   const hovMeshes = tool === 'paint' ? paintHover.slice() : [];
   if (hov && tool !== 'paint') hov.traverse(o => { if (o.isMesh && !(o.userData && o.userData.glass)) hovMeshes.push(o); });
@@ -2834,7 +2969,7 @@ function updateOutlineTargets() {
   }
 }
 function setSelection(sel, picks, things) {
-  inspection?.remove(); inspection = null;
+  inspection?.remove(); inspection = null; grouping = null; clearGroupBoards();
   selectionVersion++;
   trimDesignMemo = null;
   const was = selection;
@@ -3758,7 +3893,7 @@ export function redo() { if (markup && markup.isOn()) markup.redo(); else restor
 // itself is the same object). The drawn building is rebuilt from them where that is all it
 // takes: the camera, the mode and the loaded scans stay. False when the page must be rebuilt.
 const REDRAWN_FIELDS = new Set(['walls', 'openings', 'rooms', 'fixtures', 'trims', 'levels', 'activeLevelId']);
-const UNDRAWN_FIELDS = new Set(['name', 'address', 'notes', 'onePager', 'researchSession', 'documents', 'docSets']);
+const UNDRAWN_FIELDS = new Set(['componentGroups', 'name', 'address', 'notes', 'onePager', 'researchSession', 'documents', 'docSets']);
 // Markups are drawn by their own layer, which only has to be told to look again.
 const LAYER_FIELDS = new Set(['markups']);
 export function sharedChange(keys) {
@@ -6224,6 +6359,16 @@ function renderInspector() {
   renderEvidenceInspector();
   renderObjects();
   if (!inspEl || tool === 'pin' || tool === 'paint' || match) return;
+  if (!fieldLayout() && !clientMode && !besideMode && tool === 'select' && selection) {
+    const members = (picked.length ? picked : [{ sel: selection }]).map(t => selectionMember(t.sel, t.name)).filter(Boolean);
+    if (members.length) {
+      const add = document.createElement('button');
+      add.type = 'button'; add.className = 'btn small'; add.textContent = 'Add';
+      add.title = 'Select more components for a named group';
+      add.onclick = () => showComponentGroup(members);
+      inspEl.prepend(add);
+    }
+  }
   addProjectBlock();
   if (picked.length <= 1 && (selection?.kind === 'scan' || selection?.kind === 'trim')) {
     const projectId = selection.kind === 'scan'
@@ -7315,6 +7460,9 @@ function menuGroups() {
       { label: standardCount(prop) ? 'Refresh the standard views' : 'Make the standard views', icon: 'layers', act: 'views-standard',
         title: 'An overview, a plan from above for each level and a cut-open elevation of each wall of each room, made from the rooms as they are now. A refresh keeps their tabs and the names you gave them; views you saved yourself stay as they are.', run: makeStandardViews },
     ] },
+    ...(prop.componentGroups?.length ? [{ title: 'Component groups', items: prop.componentGroups.map(g => ({
+      label: groupLabel(g), icon: 'layers', key: String(g.members.length), run: () => openComponentGroup(g.id),
+    })) }] : []),
     { title: 'Standard views', items: [
       { label: 'Frame the model', key: 'F', icon: 'frame', act: 'frame', run: orbitTo('frame') },
       ...STANDARD_VIEWS.map(([id, label]) => ({ label, icon: id === 'top' || id === 'bottom' ? 'top' : id === 'iso' ? 'model' : 'target', act: id, title: label + ' view', run: orbitTo(id) })),
@@ -8060,7 +8208,7 @@ function rememberView() {
 }
 
 export function unmount() {
-  cancelHold(); inspection?.remove(); inspection = null;
+  cancelHold(); inspection?.remove(); inspection = null; grouping = null; clearGroupBoards();
   serviceTrace?.dispose(); serviceTrace = null;
   try { keepInView(); } catch (e) { console.warn('What shows was not kept in the view:', e); }
   try { rememberView(); } catch (e) { console.error(e); }
@@ -8169,6 +8317,7 @@ export function fieldState() {
     lenses: [...LENSES.map(l => ({ id: l.id, label: l.label, on: !parallel && lensPick === l.id })), { id: 'default', label: 'Default', on: !parallel && !lensPick && !!camera && Math.abs(camera.fov - DEFAULT_VFOV) < 0.05 },
       { id: 'parallel', label: 'Parallel', on: parallel }],
     views: (prop.savedViews || []).map(v => ({ id: v.id, label: v.name, on: v.id === activeViewId })),
+    groups: (prop.componentGroups || []).map(g => ({ id: g.id, label: groupLabel(g) })),
     positions: (prop.photoPositions || []).map(p => ({ id: p.id, label: positionLabel(p) })),
     show: [
       { id: 'section', label: 'Section cut', on: section.on },
@@ -8212,6 +8361,7 @@ export function fieldState() {
 export function fieldAction(kind, id, value) {
   dismissInspection();
   if (!scene || !prop) return;
+  if (kind === 'group') { openComponentGroup(id); return; }
   if (kind === 'trace') { serviceTrace?.choose(id); return; }
   if (kind === 'mode') setMode(id);
   else if (kind === 'camera') { if (mode !== 'orbit') setMode('orbit'); presetView(id); }

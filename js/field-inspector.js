@@ -127,6 +127,7 @@ export function fieldInspector(wrap, prop, item, actions, existing) {
   const heading = node(header, 'div');
   node(heading, 'small', PHASE_LABEL[phase] + ' · ' + info.type);
   node(heading, 'h2', info.title).setAttribute('aria-live', 'polite');
+  if (actions.add) button(header, 'Add', actions.add).className = 'vi-primary';
   button(header, 'Done', actions.close);
   const body = node(card, 'div', '', 'vi-body');
   if (item.parts) {
@@ -136,6 +137,9 @@ export function fieldInspector(wrap, prop, item, actions, existing) {
     for (const part of chain) picker.add(new Option(part.name, part.key));
     picker.selectedIndex = chain.indexOf(current);
     picker.onchange = () => select(chain[picker.selectedIndex]);
+  }
+  for (const group of actions.groups || []) {
+    button(body, group.label, group.open).className = 'vi-membership';
   }
   const rows = node(body, 'dl');
   function row(label, value) {
@@ -202,6 +206,84 @@ export function fieldInspector(wrap, prop, item, actions, existing) {
       select.onchange = () => { save.disabled = select.value === (record.proposedProduct?.productId || ''); };
       button(edit, 'Cancel', () => { edit.remove(); change.hidden = false; });
       body.scrollTop = body.scrollHeight;
+    });
+  }
+  return card;
+}
+
+// One card stays over the model while the user taps additional parts. Naming
+// and the demolition flag are drafts until the form is explicitly saved.
+export function groupInspector(wrap, state, actions) {
+  const { original, editing, members, unavailable } = state;
+  const card = node(wrap, 'section', '', 'v-inspect vi-group');
+  card.setAttribute('aria-label', 'Component group');
+  const header = node(card, 'header');
+  const title = node(header, 'div');
+  const count = members.length + ' selected';
+  node(title, 'small', editing ? 'Add components' : original.demolition ? 'Marked for demolition' : 'Component group');
+  node(title, 'h2', editing ? count : original.name).setAttribute('aria-live', 'polite');
+  button(header, 'Close', actions.close);
+  const body = node(card, 'div', '', 'vi-body');
+  const bar = node(card, 'footer');
+  if (editing) node(body, 'p', 'Tap to add or remove. Drag to look around.');
+  else node(body, 'p', count);
+  for (const m of [...members].reverse()) {
+    const row = node(body, 'div', '', 'vi-member');
+    const label = node(row, 'span', m.label);
+    if (unavailable.has(m)) node(label, 'small', 'Hidden or unavailable');
+    if (editing) button(row, 'Remove', () => actions.toggle(m)).setAttribute('aria-label', 'Remove ' + m.label);
+  }
+  function message(value) {
+    const error = node(body, 'p', value, 'vi-warning');
+    error.setAttribute('role', 'alert');
+    body.scrollTop = body.scrollHeight;
+  }
+  function nameGroup() {
+    state.naming = true;
+    body.replaceChildren();
+    bar.replaceChildren();
+    const form = node(body, 'form');
+    const label = node(form, 'label', 'Group name');
+    const name = node(label, 'input');
+    name.type = 'text';
+    name.required = true;
+    name.maxLength = 100;
+    name.placeholder = 'e.g. East wall and trim';
+    name.value = original?.name || '';
+    const flag = node(form, 'label', '', 'vi-flag');
+    const demo = node(flag, 'input');
+    demo.type = 'checkbox';
+    demo.checked = !!original?.demolition;
+    node(flag, 'span', 'Mark for demolition');
+    const save = button(bar, 'Save group', () => form.requestSubmit());
+    save.className = 'vi-primary';
+    name.oninput = () => { save.disabled = !name.value.trim(); };
+    name.oninput();
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (save.disabled) return;
+      body.querySelector('.vi-warning')?.remove();
+      const error = actions.save(name.value.trim(), demo.checked);
+      if (error) message(error);
+    };
+    button(bar, 'Cancel', actions.back);
+    name.onkeydown = e => { if (e.key === 'Escape') actions.back(); };
+    name.focus();
+    name.select();
+  }
+  if (editing) {
+    const save = button(bar, original ? 'Update group' : 'Group', nameGroup);
+    save.className = 'vi-primary';
+    save.disabled = members.length < 2;
+    if (save.disabled) node(bar, 'span', 'Select at least two');
+  } else {
+    button(bar, 'Edit group', actions.edit).className = 'vi-primary';
+    button(bar, 'Frame', actions.frame).disabled = unavailable.size === members.length;
+    button(bar, 'Ungroup', () => {
+      if (confirm('Ungroup “' + original.name + '”? All components stay in the model.')) {
+        const error = actions.ungroup();
+        if (error) message(error);
+      }
     });
   }
   return card;
