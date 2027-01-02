@@ -125,6 +125,26 @@ def open_in_folder(folder, relative, run=subprocess.run):
     return target, action
 
 
+BEFORE_SYNC = re.compile(r'\.before-sync-(\d{13}|\d{19})\.skp$')
+
+
+def prune_before_sync(model, newest=3):
+    """Drop a model's superseded before-sync copies, keeping the newest few and the last of each local day.
+
+    Only regular files named exactly as Tiksi names them for this model are considered."""
+    copies = []
+    for path in model.parent.iterdir():
+        match = BEFORE_SYNC.search(path.name)
+        if not match or path.name[:match.start()] != model.stem or path.is_symlink() or not path.is_file(): continue
+        digits = match[1]   # the server stamps nanoseconds, the browser milliseconds
+        copies.append((int(digits) if len(digits) == 19 else int(digits) * 1_000_000, path))
+    copies.sort()
+    keep = {path for _, path in copies[-newest:]}
+    keep.update({time.localtime(stamp // 1_000_000_000)[:3]: path for stamp, path in copies}.values())
+    for _, path in copies:
+        if path not in keep: path.unlink(missing_ok=True)
+
+
 def write_whole(destination, data):
     """Write bytes through a spare file of its own (hidden, uniquely named) and rename it into
     place, so the file is whole or unchanged, and two writes at once never share a spare file."""
@@ -1272,6 +1292,8 @@ class WorkspaceService:
                             if model.exists():
                                 shutil.copy2(model, model.with_name(model.stem + '.before-sync-' + str(time.time_ns()) + '.skp'))
                             os.replace(temp, model)
+                            try: prune_before_sync(model)
+                            except OSError as error: logging.warning('Old SketchUp copies were not cleared: %s', error)   # the model itself is saved
                     finally: temp.unlink(missing_ok=True)
                     self.reply(h, 200, {})
                 else: raise WorkspaceError('Mirror endpoint not found', 404)

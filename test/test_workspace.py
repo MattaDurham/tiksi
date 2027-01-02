@@ -640,6 +640,36 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual([p.read_bytes() for p in model.parent.glob(model.stem + '.before-sync-*.skp')], [body])
         self.assertEqual([p.name for p in source.parent.iterdir() if p.name.endswith('.tmp')], [], 'no spare file is left')
 
+    def test_old_before_sync_copies_are_cleared_after_a_model_upload(self):
+        self.commit(workspace())
+        source = Path(self.service.paths['prop-a']); model = source.with_suffix('.skp'); folder = model.parent
+        noon = lambda day: int(time.mktime((2026, 3, day, 12, 0, 0, 0, 0, -1)))
+        copy = lambda stamp, stem=model.stem: folder / (stem + '.before-sync-' + str(stamp) + '.skp')
+        first = [copy((noon(2) + n) * 10**9) for n in range(5)]
+        second = [copy((noon(3) + n) * 1000) for n in range(6)]       # stamped by the browser, in milliseconds
+        others = [copy(noon(2) * 10**9, model.stem + ' V2'), copy((noon(2) + 1) * 10**9, model.stem + ' V2'),
+                  folder / (model.stem + '.before-sync-notes.skp'), folder / (model.stem + '.before-sync-123.skp')]
+        for path in first + second + others: path.write_bytes(b'old')
+        model.write_bytes(b'current')
+        def put(data):
+            class Handler:
+                path = '/api/workspace/mirror/prop-a'; command = 'PUT'; client_address = ('127.0.0.1', 1)
+                connection = type('C', (), {'settimeout': lambda self, t: None})()
+                def send_response(self, status): self.status = status
+                def send_header(self, *args): pass
+                def end_headers(self): pass
+            h = Handler(); h.rfile = io.BytesIO(data); h.wfile = io.BytesIO()
+            h.headers = {'Host': 'localhost:8888', 'X-Tiksi-Workspace': '1', 'X-Tiksi-Token': self.service.token, 'Content-Length': str(len(data)), 'X-File-Mtime': str(model.stat().st_mtime_ns)}
+            self.service.dispatch(h); return h.status
+        self.assertEqual(put(b'next'), 200)
+        self.assertEqual(model.read_bytes(), b'next')
+        left = set(folder.glob('*.before-sync-*')); made = left - set(first + second + others)
+        self.assertEqual([p.read_bytes() for p in made], [b'current'], 'the model just replaced is kept')
+        self.assertEqual(left - made, {first[-1], *second[-2:], *others}, 'the last of each day, the newest three and every other file stay')
+        with patch('server.workspace.prune_before_sync', side_effect=PermissionError('locked')), self.assertLogs(level='WARNING'):
+            self.assertEqual(put(b'saved anyway'), 200)
+        self.assertEqual(model.read_bytes(), b'saved anyway')
+
     def test_http_reads_require_trusted_peer_same_origin_and_custom_header(self):
         class Handler:
             path = '/api/workspace'; command = 'GET'; client_address = ('100.80.1.2', 1234)
