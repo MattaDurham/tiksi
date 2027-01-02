@@ -6,6 +6,7 @@ import { normalizeViewport } from './doc-sets.js';
 import { PROPOSAL_DEFAULTS } from './job-documents.js';
 
 const cash = n => n < 0 ? '−' + cash(-n) : Number(n).toLocaleString('en-US', {style:'currency', currency:'USD'});
+const cents = n => Math.round((n + Number.EPSILON*Math.max(1,Math.abs(n)))*100);
 const number = n => Number(n.toFixed(3)).toLocaleString('en-US', {maximumFractionDigits:3});
 const colors = { room:'#e2e6e7', green:'#dce9e2', blue:'#dce6ef', sand:'#eee4d8', total:'#d7e3e3',
   stripe:'#f1f3f2', subtotal:'#e0e9e8', vertical:'#b0bbba', horizontal:'#d1d7d5' };
@@ -67,21 +68,32 @@ function cropAndPhoto(sheet, property, options, selection, slots) {
     {photoId:property.briefPhotoId,caption:'Client reference photograph',crop:property.briefPhotoCrop}];
   const selected = candidates.find(c => c?.photoId && photos.some(p => p.id === c.photoId));
   if (!selected) return;
-  const bounds = source || {x:7.27,y:.62,w:6.35,h:3.55};
-  sheet.viewports.push(normalizeViewport({id:source?.id || 'approved-cover-photo',kind:'image',showTitle:true,number:1,page:1,
-    title:selected.caption || 'Selected design',photoId:selected.photoId,crop:selected.crop,
-    x:bounds.x, y:bounds.y, w:bounds.w, h:bounds.h}));
+  const extra = options.secondaryPhotoBySelection?.[selection];
+  const paired = options.roomPricingSheet && extra?.photoId && photos.some(p => p.id === extra.photoId);
+  const bounds = options.roomPricingSheet
+    ? {x:7.27,y:.76,w:6.35,h:paired ? 4.23 : 5.7}
+    : source || {x:7.27,y:.62,w:6.35,h:3.55};
+  const add = (photo, number, id, box) => sheet.viewports.push(normalizeViewport({
+    ...box,id,kind:'image',showTitle:true,number,page:1,title:photo.caption || 'Selected design',photoId:photo.photoId,crop:photo.crop,
+  }));
+  add(selected,1,source?.id || 'approved-cover-photo',bounds);
+  if (paired) add(extra,2,'approved-cover-secondary-photo',{...bounds,y:5.55});
 }
 
-function comparison(sheet, job, rooms, labels, warnings) {
+function comparison(sheet, job, rooms, labels, warnings, discounted) {
   // The grouped header and alternating bands were printed on the approved layout. Rebuild them
   // at the current group widths; a static colored background cannot follow checked options.
-  const x = .84, y = 4.95, roomW = 2.02, groupSpan = 9.24, totalW = 1.51, w = roomW + groupSpan + totalW;
+  const x = .84, y = 4.95, roomW = 2.02, totalW = 1.51, netW = discounted ? 1.29 : 0;
+  const groupSpan = 9.24 - netW, w = roomW + groupSpan + netW + totalW;
   const headerH = .60, step = .326, bodyY = y + headerH;
   const columns = job.groups.map((g, i) => ({ name:labels[i], indices:[i] }));
   if (columns.length > 3) columns.splice(2, columns.length - 2,
     { name:(columns.length - 2) + ' additional projects', indices:columns.slice(2).flatMap(c => c.indices) });
   const groups = columns.length, groupW = groupSpan / Math.max(1,groups), marks = [];
+  const groupMetrics = discounted ? ['Materials','Days*','Gross labor','Discounted labor'] : ['Materials','Days*','Gross labor'];
+  const widths = discounted ? [.27,.15,.29,.29] : [.40,.225,.375];
+  const combinedX = x + roomW + groupSpan;
+  const highlight = ['#e0ebe3','#e0e9f1','#ece7d6'];
   const rect = (rx,ry,rw,rh,color) => marks.push({kind:'rect',x:(rx-x)*pt,y:(ry-y)*pt,w:rw*pt,h:rh*pt,color});
   const data = rooms.map(r => ({name:r.name, parts:r.parts}));
   if (data.length > 5) {
@@ -94,39 +106,61 @@ function comparison(sheet, job, rooms, labels, warnings) {
   const tableH = headerH + table.length * step;
   rect(x,y,roomW,headerH,colors.room);
   columns.forEach((c,i) => rect(x + roomW + i*groupW, y, groupW,headerH,[colors.green,colors.blue,colors.sand][i]));
-  rect(x+roomW+groupSpan,y,totalW,headerH,colors.total);
+  rect(combinedX+netW,y,totalW,headerH,colors.total);
   table.forEach((r,j) => {
     const top = bodyY + j*step;
     if (r === subtotal || j % 2) rect(x,top,w,step,r === subtotal ? colors.subtotal : colors.stripe);
-    rect(x,top,w,.009,colors.horizontal);
   });
+  if (discounted) {
+    const combinedTint = '#c6dcd2';
+    columns.forEach((_, i) => rect(x+roomW+(i+1-widths.at(-1))*groupW,y+.24,groupW*widths.at(-1),tableH-.24,highlight[i]));
+    rect(combinedX,y,netW,tableH,combinedTint);
+    rect(combinedX+netW,y,.013,tableH,colors.vertical);
+  }
+  table.forEach((_,j) => rect(x,bodyY+j*step,w,.009,colors.horizontal));
   for (let i=0;i<=groups;i++) rect(x+roomW+i*groupW,y,.013,tableH,colors.vertical);
   sheet.viewports.push({id:'approved-cover-room-bands',kind:'fabrication',title:'Room comparison bands',
     x,y,w,h:tableH,showTitle:false,number:0,marks});
   text(sheet,'Room column','Room',[x+.09,5.01,roomW-.15,.21],10.5);
-  const totalX=x+roomW+groupSpan;
+  const totalX=combinedX+netW;
   text(sheet,'Room total column',warnings.length ? 'Priced subtotal' : 'Room total',[totalX+.06,5.01,totalW-.08,.22],10.5,{min:9});
   text(sheet,'Room total basis','After discount + tax',[totalX+.05,5.28,totalW-.07,.20],8.1);
+  if (discounted) {
+    text(sheet,'Combined labor heading','Combined labor',[combinedX+.04,5.01,netW-.08,.22],9.1,{min:8});
+    text(sheet,'Combined labor basis','After discount',[combinedX+.04,5.28,netW-.08,.22],8.1,{right:true});
+  }
   function subcell(column, j, value, top, size, label) {
-    const ratios=[.40,.225,.375], edge=[0,.40,.625];
-    const left=x+roomW+column*groupW+edge[j]*groupW, width=ratios[j]*groupW;
+    const fraction = widths.slice(0,j).reduce((a,b)=>a+b,0);
+    const left=x+roomW+(column+fraction)*groupW, width=widths[j]*groupW;
     text(sheet,label,value,[left+.012,top,width-.12,.24],size,{right:true,min:7});
   }
   columns.forEach((c,i) => {
     text(sheet,'Selected project',compact(c.name, groupW-.14,10.5,1),[x+roomW+i*groupW+.09,5.01,groupW-.14,.22],10.5);
-    ['Materials','Days*','Gross labor'].forEach((v,j) => subcell(i,j,v,5.28,9,'Project column'));
+    groupMetrics.forEach((v,j) => subcell(i,j,v,5.28,discounted ? 8 : 9,'Project column'));
   });
   table.forEach((r,j) => {
     if (!r) return;
     const top=5.59+j*step;
     text(sheet,'Room',compact(r.name,roomW-.12,9.8),[x+.09,top,roomW-.12,.25],9.8);
-    columns.forEach((col,i) => {
-      const parts = col.indices.flatMap(index => r.parts[index]);
+    const amounts = r === subtotal ? job : jobAmounts(r.parts.flat());
+    const combinedCents = cents(amounts.labor.likely-amounts.discount.likely);
+    const partsByColumn = columns.map(col => col.indices.flatMap(index => r.parts[index]));
+    const lastUsed = partsByColumn.findLastIndex(parts => parts.length);
+    let usedCents = 0;
+    partsByColumn.forEach((parts,i) => {
       const a = parts.length ? jobAmounts(parts) : null;
       const cells = a ? [cash(a.materials),days(a.hours.likely),cash(a.labor.likely)] : ['—','—','—'];
-      cells.forEach((value,k) => subcell(i,k,value,top,10,['Materials and supplies','Gross labor days','Gross labor'][k]));
+      if (discounted) {
+        // The displayed contributions must add to the displayed net labor.
+        const contribution = !a ? 0 : i === lastUsed ? combinedCents-usedCents : cents(a.labor.likely-a.discount.likely);
+        usedCents += contribution;
+        cells.push(a ? cash(contribution/100) : '—');
+      }
+      cells.forEach((value,k) => subcell(i,k,value,top,discounted ? 9.15 : 10,['Materials and supplies','Gross labor days','Gross labor','Discounted labor'][k]));
     });
-    const total = r === subtotal ? job.price.likely : jobAmounts(r.parts.flat()).price.likely;
+    if (discounted) text(sheet,'Combined discounted labor',cash(combinedCents/100),
+      [combinedX+.04,top,netW-.11,.25],9.4,{right:true,min:8});
+    const total = amounts.price.likely;
     text(sheet,'Installed room amount',cash(total),[totalX+.06,top,totalW-.18,.25],10.5,{right:true,min:9});
   });
 }
@@ -223,8 +257,9 @@ function addIndex(sheet, slots, sheets) {
 }
 
 function priceSummary(sheet, job, warnings, rooms, sheets, options) {
-  text(sheet,'Price summary','PRICE SUMMARY',[.84,7.86,6.1,.25],11.5);
-  text(sheet,'Payment schedule','PAYMENT SCHEDULE',[7.28,7.86,5.65,.25],11.5);
+  const top = options.roomPricingSheet ? 6.25 : 7.86;
+  text(sheet,'Price summary','PRICE SUMMARY',[.84,top,6.1,.25],11.5);
+  if (options.paymentSchedule !== false) text(sheet,'Payment schedule','PAYMENT SCHEDULE',[7.28,7.86,5.65,.25],11.5);
   const shared = k => job.groups.every(g => g.settings[k] === job.settings[k]);
   const price = job.price.likely;
   const entries = [
@@ -239,27 +274,43 @@ function priceSummary(sheet, job, warnings, rooms, sheets, options) {
     [warnings.length ? 'Subtotal of priced work' : 'Project total after discount and tax',cash(price)]);
   const step=Math.min(.265,1.6 / Math.max(1,entries.length-1));
   entries.forEach(([label,value],i) => {
-    const top=8.14+i*step, size=i===entries.length-1 ? 12 : Math.min(10.8,step*53);
-    text(sheet,'Cost basis',label,[.85,top,4.85,.22],size);
-    text(sheet,'Cost amount',value,[5.08,top,1.44,.22],size,{right:true,min:9});
+    const topRow=top+.28+i*step, size=i===entries.length-1 ? 12 : Math.min(10.8,step*53);
+    text(sheet,'Cost basis',label,[.85,topRow,4.85,.22],size);
+    text(sheet,'Cost amount',value,[5.08,topRow,1.44,.22],size,{right:true,min:9});
   });
   if (warnings.length) {
-    text(sheet,'Missing prices','A fixed-price proposal requires the outstanding product prices.',[7.28,8.14,6.1,.5],10.8);
-    text(sheet,'Required products',compact(warnings.join(' '),6.1,9.4,4),[7.28,8.78,6.1,.75],9.4);
+    text(sheet,'Missing prices','The estimate has outstanding product prices.',options.roomPricingSheet ? [.84,8.55,5.8,.3] : [7.28,8.14,6.1,.5],10.8);
+    text(sheet,'Required products',compact(warnings.join(' '),6.1,9.4,4),options.roomPricingSheet ? [.84,8.91,6.1,.75] : [7.28,8.78,6.1,.75],9.4);
     return;
   }
   const frac=job.root.proposal?.deposit ?? options.deposit ?? PROPOSAL_DEFAULTS.deposit;
   const cents=Math.round(price*100), deposit=Math.round(cents*frac);
-  for(const [i,[label,value]] of [[number(frac*100)+'% deposit on signing',deposit],['Balance on completion',cents-deposit]].entries()) {
+  if (options.paymentSchedule !== false) for(const [i,[label,value]] of [[number(frac*100)+'% deposit on signing',deposit],['Balance on completion',cents-deposit]].entries()) {
     text(sheet,'Payment term',label,[7.28,8.14+i*.265,4.7,.23],10.8);
     text(sheet,'Payment amount',cash(value/100),[12.02,8.14+i*.265,1.45,.23],10.8,{right:true,min:9});
   }
   const roomCents=rooms.reduce((total,r)=>total+Math.round(jobAmounts(r.parts.flat()).price.likely*100),0);
   const note = roomCents !== cents ? 'Room amounts rounded separately add to '+cash(roomCents/100)+'. The project total uses unrounded values and rounds once.' :
     'Room totals include the labor discount and sales tax. The project total uses unrounded amounts.';
-  text(sheet,'Room rounding',note,[7.28,8.95,6.12,.5],9.6);
-  const locator=sheets.find(s=>s.number==='A-101') || sheets.find(s=>s.number.startsWith('A-1'));
-  if (locator) text(sheet,'Schedule reference',locator.number+' shows the selected rooms and work schedule.',[7.28,9.56,6.12,.28],9.6,{target:locator.viewports[0]?.id});
+  const moved=options.roomPricingSheet;
+  text(sheet,'Room rounding',note,moved ? [.84,8.43,5.85,.52] : [7.28,8.95,6.12,.5],9.6);
+  const locator=sheets.find(s=>s.number===(moved || 'A-101')) || sheets.find(s=>s.number.startsWith('A-1'));
+  if (locator) text(sheet,'Schedule reference',locator.number+(moved ? ' has room pricing and the work schedule.' : ' shows the selected rooms and work schedule.'),
+    moved ? [.84,9.02,5.85,.28] : [7.28,9.56,6.12,.28],9.6,{target:locator.viewports[0]?.id});
+}
+
+const comparisonBasis = discounted => discounted
+  ? '* Labor effort in 8-hour days, rounded to quarter days. Labor columns balance to cents. Prices use exact hours. Room totals include materials, discounted labor and tax.'
+  : '* Labor effort in 8-hour days, rounded to the nearest quarter day. Materials include supplies. Prices use exact hours. Room totals include discount and tax.';
+
+export function addApprovedRoomPricing(sheet, job, rooms, config, warnings) {
+  const labels=job.groups.map(g => config.projects?.[g.root.id]?.label || g.root.name);
+  const discounted=config.discountedLaborColumns === true;
+  text(sheet,'Selected projects by room','SELECTED PROJECTS BY ROOM',[.84,1.48,7,.28],11.5);
+  const table={id:sheet.id+'-pricing',viewports:[]};
+  comparison(table,job,rooms,labels,warnings,discounted);
+  sheet.viewports.push(...table.viewports.map(v=>({...v,id:v.id==='approved-cover-room-bands' ? sheet.id+'-room-bands' : v.id,y:v.y-3.15})));
+  text(sheet,'Comparison basis',comparisonBasis(discounted),[.84,4.46,12.77,.32],9.1,{min:8.3});
 }
 
 export function approvedCover(property, job, template, rooms, warnings = [], allSheets = []) {
@@ -294,24 +345,33 @@ export function approvedCover(property, job, template, rooms, warnings = [], all
     const roomIds=new Set(g.rooms.map(r=>r.project?.roomId).filter(Boolean));
     return [base,...Object.entries(info.scopeByRoom || {}).filter(([id])=>roomIds.has(id)).map(([,note])=>note)];
   });
-  const scope=rooms.length || job.price.likely ? projectText.join(' ') : 'Select rooms or enter project-wide work in Estimate.';
+  const scope=rooms.length || job.price.likely ? (!revised && config.scopeSummaryBySelection?.[key] || projectText.join(' ')) : 'Select rooms or enter project-wide work in Estimate.';
   const excludesNewCasing=groupInfo.some(g=>g.includesCasing);
   const exclusions=(!revised && (excludesNewCasing ? config.exclusionsWithCasing : config.exclusions)) ||
     [...new Set(job.groups.map(g=>g.root.proposal?.excluded).filter(Boolean))].join(' ');
-  originalSlot(sheet,slots,'Scope heading','SCOPE OF WORK',[.84,2.15,6.35,.5],10);
-  originalSlot(sheet,slots,'Scope of work',compact(scope,6.30,10.25,4),[.84,2.39,6.35,.92],10.5,{min:10});
   const finish=revised ? job.groups.map(g=>g.root.proposal?.finish).filter(Boolean).join(' ') :
     config.finish || groupInfo.map(g=>g.finish).filter(Boolean).join(' ');
-  originalSlot(sheet,slots,'Protection and finish',finish || (revised ? 'See the revised project scope for protection and finish.' : ''),[.84,3.16,6.35,.55],10.5);
-  originalSlot(sheet,slots,'Exclusions heading','EXCLUSIONS',[.84,3.71,6.35,.5],10);
-  originalSlot(sheet,slots,'Scope exclusions',compact(exclusions,6.30,10.25,3),[.84,3.94,6.35,.67],10.5,{min:9.6});
+  const protection=finish || (revised ? 'See the revised project scope for protection and finish.' : '');
+  if (config.roomPricingSheet) {
+    text(sheet,'Scope heading','SCOPE OF WORK',[.84,2.25,5.85,.24],11.5);
+    text(sheet,'Scope of work',scope,[.84,2.60,5.85,1.20],11.25,{min:10.5});
+    text(sheet,'Protection and finish',protection,[.84,3.90,5.85,.63],10.75,{min:10});
+    text(sheet,'Exclusions heading','EXCLUSIONS',[.84,4.78,5.85,.25],11.5);
+    text(sheet,'Scope exclusions',exclusions,[.84,5.14,5.85,.78],10.75,{min:10});
+  } else {
+    originalSlot(sheet,slots,'Scope heading','SCOPE OF WORK',[.84,2.15,6.35,.5],10);
+    originalSlot(sheet,slots,'Scope of work',compact(scope,6.30,10.25,4),[.84,2.39,6.35,.92],10.5,{min:10});
+    originalSlot(sheet,slots,'Protection and finish',protection,[.84,3.16,6.35,.55],10.5);
+    originalSlot(sheet,slots,'Exclusions heading','EXCLUSIONS',[.84,3.71,6.35,.5],10);
+    originalSlot(sheet,slots,'Scope exclusions',compact(exclusions,6.30,10.25,3),[.84,3.94,6.35,.67],10.5,{min:9.6});
+    originalSlot(sheet,slots,'SELECTED PROJECTS BY ROOM','SELECTED PROJECTS BY ROOM',[.84,4.61,7,.5],12);
+    const dateText='Estimate dated '+new Date(isoToday()+'T12:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric'});
+    text(sheet,'Estimate date',dateText,[11.36,4.64,2.26,.30],9.3,{right:true,min:8});
+    const discounted=config.discountedLaborColumns === true;
+    comparison(sheet,job,rooms,names,warnings,discounted);
+    text(sheet,'Comparison basis',comparisonBasis(discounted),[.84,7.60,12.77,.22],9.3,{min:8.3});
+  }
   cropAndPhoto(sheet,property,config,key,slots);
-  originalSlot(sheet,slots,'SELECTED PROJECTS BY ROOM','SELECTED PROJECTS BY ROOM',[.84,4.61,7,.5],12);
-  const dateText='Estimate dated '+new Date(isoToday()+'T12:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
-  text(sheet,'Estimate date',dateText,[11.36,4.64,2.26,.30],9.3,{right:true,min:8});
-  comparison(sheet,job,rooms,names,warnings);
-  text(sheet,'Comparison basis','* Labor effort in 8-hour days, rounded to the nearest quarter day. Materials include supplies. Prices use exact hours. Room totals include discount and tax.',
-    [.84,7.60,12.77,.22],9.3,{min:8.3});
   priceSummary(sheet,job,warnings,rooms,allSheets,config);
   for(const [name,fallback] of [['Draft for review','Confirm field dimensions before releasing stock.'],['Field note','Print at 100% for the stated scales.']]) {
     const left=name==='Draft for review';

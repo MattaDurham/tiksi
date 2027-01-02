@@ -248,6 +248,10 @@ export function normalizeSet(s) {
       ...(Array.isArray(r.sheets) ? { sheets: r.sheets.filter(sh => sh && typeof sh.id === 'string').map(sh => ({
         id: sh.id, number: str(sh.number), ...(typeof sh.title === 'string' ? { title: sh.title.slice(0,120) } : {}),
       })) } : {}),
+      ...(Array.isArray(r.drawingDetails) ? { drawingDetails: r.drawingDetails.slice(0, 4000)
+        .filter(d => d && ID_RE.test(d.id || '') && typeof d.title === 'string')
+        .map(d => ({ id:d.id, title:d.title.slice(0,160), sheet:str(d.sheet).slice(0,20),
+          text:str(d.text).slice(0,1600) })) } : {}),
     })),
     sheets,
   };
