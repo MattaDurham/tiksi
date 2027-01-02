@@ -34,14 +34,33 @@ export function toggleMember(members, member) {
 export function groupLabel(group) {
   return group.name + (group.demolition ? ' · Demolition' : '');
 }
+function validMember(m) {
+  return kinds.has(m?.kind) && valid(m.recordId) && valid(m.label) &&
+    (m.objectKey === undefined || (valid(m.objectKey) && valid(m.asset))) &&
+    (m.board === undefined || valid(m.board)) && (m.baseSide === undefined || [1, -1].includes(m.baseSide));
+}
+
+// Individual instructions use the same exact pick as a group member, but have
+// an independent lifecycle. A stable id lets shared saves merge different picks.
+export function normalizeComponentInstructions(entries) {
+  const out = new Map();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!validMember(entry?.member)) continue;
+    const { member } = entry;
+    const id = memberKey(member);
+    const action = ['demolish', 'replace'].includes(entry.action) ? entry.action : '';
+    const text = valid(entry.text) ? entry.text : '';
+    if (action || text) out.set(id, { id, member, action, text });
+  }
+  return [...out.values()];
+}
+
 export function normalizeComponentGroups(groups) {
   const out = [], ids = new Set();
   for (const g of Array.isArray(groups) ? groups : []) {
     if (!valid(g?.id) || ids.has(g.id) || !valid(g.name) || !Array.isArray(g.members)) continue;
     // Preserve missing members. They may be hidden, unloaded or restored by undo.
-    const members = uniqueMembers(g.members.filter(m => kinds.has(m?.kind) && valid(m.recordId) && valid(m.label) &&
-      (m.objectKey === undefined || (valid(m.objectKey) && valid(m.asset))) &&
-      (m.board === undefined || valid(m.board)) && (m.baseSide === undefined || [1, -1].includes(m.baseSide))));
+    const members = uniqueMembers(g.members.filter(validMember));
     if (members.length < 2) continue;
     ids.add(g.id);
     out.push({ id: g.id, name: g.name.trim(), demolition: g.demolition === true, members });

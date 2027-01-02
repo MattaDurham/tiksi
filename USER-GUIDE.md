@@ -166,9 +166,13 @@ The left pane holds MODEL's views, tools and switches, in groups that fold to th
 4. Use SECTION to cut through the building and reveal interiors: the cut floats in the view as a see-through plane. Drag its arrow to slide it and a ring to turn it. Choose DONE when the cuts are placed: the planes, their handles and the strip go away and a clean section is left. Use X-RAY to inspect overlapping references.
 5. For lighting and render quality, open Lighting and sun under DISPLAY. For an image, choose Render a still image there, or RENDER THIS VIEW on a saved view's tab.
 
-### Trace services in 3D
+### Select components and trace services in 3D
 
-In the phone layout of **MODEL**, hold still on an object or surface for half a second to select it. The bottom card shows the part, modeled size and finish where available. Scroll for product evidence, possible stock sizes and proposed matches. For nested parts, use the list to switch between a part and its assembly. A scan with no separate parts can only be selected as a whole. Use **Frame** for a closer look, **Trace services** for linked runs or **Done** to clear the selection. Drag or pinch to navigate.
+In the phone layout of **MODEL**, tap an object or surface to select it. For a fixture with mapped services, hold for half a second to select it, since a quick tap traces its services. The bottom card shows the part, modeled size and finish where available. Scroll for product evidence, possible stock sizes and proposed matches. For nested parts, use the list to switch between a part and its assembly. A scan with no separate parts can only be selected as a whole. Use **Frame** for a closer look, **Trace services** for linked runs or **Done** to clear the selection. Drag or pinch to navigate.
+
+For one selected component, tap **Demolish** or **Replace**. Tap the active choice again to clear it. These planning flags leave the model, groups and estimate unchanged.
+
+Tap **Instructions**, enter what needs to happen and tap **Save**. For example, select a door and write “This door gets repainted.” You can leave both flags off. Select the same part to read or edit the instructions. To remove them, clear the text and save.
 
 To save a group, hold the first component and tap **Add**. On a computer, select the first piece or Shift-click several pieces, then choose **Add** in the inspector. Tap or click more pieces to add them. Selecting one again takes it out. Drag to change the view while selecting. **Close** discards the unsaved selection.
 

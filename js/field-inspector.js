@@ -1,9 +1,10 @@
-// The phone card describes one picked object. Only an explicit proposal choice writes data.
+// The phone card describes one picked object. Inspection alone never writes data.
 import { ws, fmtLen, fmtArea, polyArea, wallHeightOf, touch } from './store.js';
 import { fixtureLabel, fixtureShape, roomOfFixture, runLength } from './fixtures.js';
 import { colourLine, identityLine } from './material-identity.js';
 import { trimLabel, trimProduct, boardName, boardBox } from './trims.js';
 import { phaseOfKey, PHASE_LABEL, tagById, tagIdOf } from './tags.js';
+import { memberKey } from './component-groups.js';
 import { beginGeometryEdit } from './edit-history.js';
 
 const text = value => typeof value === 'string' ? value.trim() : '';
@@ -115,6 +116,82 @@ function button(parent, label, action) {
   return b;
 }
 
+// Save one field at a time so a note and a flag from different devices can
+// coexist. Don't overwrite a newer edit to the same field from an open card.
+export function setComponentInstruction(prop, member, field, before, value) {
+  if (!['action', 'text'].includes(field) || typeof value !== 'string' ||
+      (field === 'action' && !['', 'demolish', 'replace'].includes(value))) return false;
+  const id = memberKey(member);
+  const entries = prop.componentInstructions || [];
+  const current = entries.find(entry => entry.id === id);
+  const previous = current?.[field] || '';
+  if (!value.trim()) value = '';
+  if (previous === value) return true;
+  if (previous !== before) return false;
+  const next = { id, member, action: '', text: '', ...current, [field]: value };
+  beginGeometryEdit(prop, 'change component instructions');
+  if (!next.action && !next.text) prop.componentInstructions = entries.filter(entry => entry !== current);
+  else prop.componentInstructions = current ? entries.map(entry => entry === current ? next : entry) : [...entries, next];
+  touch();
+  return true;
+}
+
+function instructionControls(body, prop, member, title, status, description) {
+  const id = memberKey(member);
+  const read = () => prop.componentInstructions?.find(entry => entry.id === id);
+  const controls = node(body, 'div', '', 'vi-work');
+  const flags = [['demolish', 'Demolish'], ['replace', 'Replace']];
+  const changed = 'Instructions changed elsewhere. Reopen this component to review them.';
+  let action, text;
+  const buttons = flags.map(([value, label]) => button(controls, label, () => {
+    if (!setComponentInstruction(prop, member, 'action', action, action === value ? '' : value)) {
+      warning.textContent = changed;
+      return;
+    }
+    refresh();
+  }));
+  button(controls, 'Instructions', edit);
+  const warning = node(body, 'div', '', 'vi-warning');
+  warning.setAttribute('role', 'alert');
+  const preview = node(body, 'p', '', 'vi-instructions');
+  function refresh() {
+    const entry = read();
+    action = entry?.action || '';
+    text = entry?.text || '';
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(action === flags[i][0])));
+    status.textContent = description + (action === 'demolish' ? ' · Demolition' : action === 'replace' ? ' · Replacement' : '');
+    preview.textContent = text;
+    warning.textContent = '';
+  }
+  function edit() {
+    const dialog = node(body, 'dialog', '', 'vi-instruction-editor');
+    dialog.setAttribute('aria-label', 'Component instructions');
+    node(dialog, 'h2', title);
+    const label = node(dialog, 'label', 'Instructions');
+    const input = node(label, 'textarea');
+    input.rows = 4;
+    input.placeholder = 'What needs to be done?';
+    input.value = text;
+    input.autofocus = true;
+    const error = node(dialog, 'div', '', 'vi-warning');
+    error.setAttribute('role', 'alert');
+    const bar = node(dialog, 'footer');
+    button(bar, 'Cancel', () => dialog.close());
+    button(bar, 'Save', () => {
+      if (!setComponentInstruction(prop, member, 'text', text, input.value)) {
+        error.textContent = changed;
+        return;
+      }
+      refresh();
+      dialog.close();
+    }).className = 'vi-primary';
+    dialog.onclose = () => dialog.remove();
+    dialog.onkeydown = e => e.stopPropagation();
+    dialog.showModal();
+  }
+  refresh();
+}
+
 export function fieldInspector(wrap, prop, item, actions, existing) {
   const { key, record, kind, identity, photos } = item;
   const phase = phaseOfKey(prop, key);
@@ -125,7 +202,8 @@ export function fieldInspector(wrap, prop, item, actions, existing) {
   card.setAttribute('aria-label', 'Selected object');
   const header = node(card, 'header');
   const heading = node(header, 'div');
-  node(heading, 'small', PHASE_LABEL[phase] + ' · ' + info.type);
+  const description = PHASE_LABEL[phase] + ' · ' + info.type;
+  const status = node(heading, 'small', description);
   node(heading, 'h2', info.title).setAttribute('aria-live', 'polite');
   if (actions.add) button(header, 'Add', actions.add).className = 'vi-primary';
   button(header, 'Done', actions.close);
@@ -138,6 +216,7 @@ export function fieldInspector(wrap, prop, item, actions, existing) {
     picker.selectedIndex = chain.indexOf(current);
     picker.onchange = () => select(chain[picker.selectedIndex]);
   }
+  if (item.member) instructionControls(body, prop, item.member, info.title, status, description);
   for (const group of actions.groups || []) {
     button(body, group.label, group.open).className = 'vi-membership';
   }

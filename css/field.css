@@ -287,10 +287,29 @@ html.phone:has(.v-inspect) :is(.fd-frame, .fd-walk, .v-trace) { display: none !i
 .vi-group input[type=text] { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px; color: white; background: #10171a; border: 1px solid #788589; border-radius: 8px; min-height: 44px; font: 16px system-ui, sans-serif; }
 .vi-group .vi-flag { display: flex; min-height: 44px; align-items: center; gap: 8px; }
 .vi-group input[type=checkbox] { margin: 0; width: 20px; height: 20px; accent-color: #fac076; }
-.vi-group .vi-warning { color: #ffd187; }
 .vi-group footer span { color: #b7c3c8; }
 .vi-group:has(form) { max-height: min(82dvh, 340px); }
 @media (min-height: 750px) {
   .vi-group:has(.vi-member button) { max-height: min(38dvh, 360px); }
 }
 html:not(.phone) .vi-group { bottom: 46px; max-height: 46vh; }
+
+/* Component planning remains separate from the group and product controls. */
+.v-inspect:not(.vi-group) { max-height: min(80dvh, clamp(310px, 41dvh, 420px)); }
+.vi-work { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.vi-work button { flex: 1 auto; padding-inline: 8px; }
+.vi-work button[aria-pressed=true] { background: #fac076; color: #272017; }
+.vi-instructions { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vi-instructions:empty { display: none; }
+.v-inspect .vi-warning { color: #ffd187; }
+.vi-instruction-editor {
+  margin: calc(12px + var(--fd-top, 0px)) auto auto; width: min(420px, 94vw); max-height: 90dvh;
+  padding: 14px; background: #202528; color: inherit; border: 1px solid #ffffff30; border-radius: 16px;
+}
+.vi-instruction-editor::backdrop { background: #0008; }
+.vi-instruction-editor label { display: block; margin-top: 10px; color: #fac076; }
+.vi-instruction-editor textarea {
+  display: block; width: 100%; margin-top: 5px; padding: 10px; resize: vertical;
+  background: #10171a; color: white; border: 1px solid #788589; border-radius: 8px; font: 16px/1.35 system-ui, sans-serif;
+}
+.vi-instruction-editor footer { border: none; padding: 12px 0 0; justify-content: end; }
